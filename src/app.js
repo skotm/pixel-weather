@@ -2,27 +2,41 @@
 // Derived from atmos-weather-app (https://github.com/samsaraserenade/atmos-weather-app),
 // modified for this app: the original card full-screen. Drag to an hour
 // and the picture is then's; it comes back to now by itself, on a double
-// tap or on Esc. The weather is the Japan Meteorological Agency's
-// (src/jma.js): the picture traces the regional time-series forecast
-// (VPFD, every 3 hours, about 30 hours of it). Only the temperature bars
-// and the big temperature are Open-Meteo's hourly forecast
-// (src/openmeteo.js), falling back to the JMA 3-hour temperature when
-// that cannot be fetched. Details, the week, places and display
-// settings live in the sheet behind ≡. Places are 一次細分区域 (class10).
+// tap or on Esc. The weather source is the Japan Meteorological Agency
+// by default (src/jma.js): the picture traces a week, hourly-ish where
+// the regional time-series forecast (VPFD, every 3 hours, about 30
+// hours) reaches; beyond it, Open-Meteo weather in 3-hour slots
+// complements it (marked as such), with the daily weather words,
+// marked as daily, as the fallback when Open-Meteo cannot be fetched.
+// The temperature bars and the big temperature are Open-Meteo's hourly
+// forecast (src/openmeteo.js), falling back to the JMA temperature. The source can be
+// switched to Open-Meteo in the sheet; then the weather, temperature,
+// chance of rain, wind and the week are all Open-Meteo's hourly
+// forecast for the area's representative point, 7 days of it. Details,
+// the week, places and display settings live in the sheet behind ≡.
+// Places are 一次細分区域 (class10) either way.
 import {
-  FORECAST_TTL_MS, coveredDates, fetchPlaceForecast, hourlyForDate,
-  loadAmedasTable, loadForecastArea, loadHierarchy, nearestArea, pictureHour, placeFromHierarchy, searchAreas,
+  FORECAST_TTL_MS, fetchPlaceForecast, jmaCoveredDates, jmaHourlyForDate,
+  loadAmedasTable, loadForecastArea, loadHierarchy, nearestArea, pictureHour,
+  placeFromHierarchy, representativePointFor, searchAreas,
 } from './jma.js';
-import { pictureTemps } from './openmeteo.js';
-import { dayName, languageOf, reportLabel, stringsOf, windDirectionEn } from './i18n.js';
-import { PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace } from './settings.js';
+import {
+  compassJa, complementWithOpenMeteo, fetchOpenMeteoForecast, omHourlyForDate, pictureHourOm,
+  pictureTemps,
+} from './openmeteo.js';
+import {
+  dayName, languageOf, reportLabel, stringsOf, windDirectionEn, windTextEn,
+} from './i18n.js';
+import {
+  PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace, weatherSourceOf,
+} from './settings.js';
 import { nowJst, toTemperature, unitsOf } from './units.js';
 import { sunTimes } from './sun.js';
 import { mountCard } from './print/card.js';
 import { esc, weekHtml } from './ui/rows.js';
 import { pixelIconSize } from './ui/pixel-icons.js';
 import { ICONS } from './ui/icons.js';
-import { weatherWordEn } from './conditions.js';
+import { jmaWeatherLabelEn, weatherWordEn, wmoCondition } from './conditions.js';
 
 const $ = (selector, from = document) => from.querySelector(selector);
 const sourceEl = $('#source');
@@ -40,19 +54,22 @@ let saved = {};
 try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) ?? {}; } catch { saved = {}; }
 let units = unitsOf(saved.units);
 let lang = languageOf(saved.language, navigator.language);
+let source = weatherSourceOf(saved.source); // 'jma'（初期値）| 'open-meteo'
 let pick = null; // null: now; else { date, hour }
-let data = null; // the shown place's forecast (src/jma.js fetchPlaceForecast)
+let data = null; // the shown place's forecast, in the chosen source's shape
 let dataStale = false;
 let loadError = null;
 let loading = false;
 let tempSource = 'jma'; // 'open-meteo' | 'jma' (fallback), for the source line
 
 const t = () => stringsOf(lang);
+const isOm = () => source === 'open-meteo';
 
 function save() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({
-      places: placesOf(saved), shown: saved.shown, units, language: lang, cache: saved.cache ?? {},
+      places: placesOf(saved), shown: saved.shown, units, language: lang, source,
+      cache: saved.cache ?? {}, cacheOm: saved.cacheOm ?? {},
     }));
   } catch { /* 保存できなくても表示は続ける */ }
 }
@@ -60,34 +77,48 @@ function save() {
 const place = () => shownPlace(saved);
 // 「南部」のような汎用名でもどこの区域か分かるよう、都道府県名込みで出す。
 const placeName = p => placeLabel(p, lang);
-const covered = () => new Set(coveredDates(data?.timeSeries));
+// 絵で辿れる日。気象庁は地域時系列＋日別（週間分）、Open-Meteoは7日分。
+const coveredDates = () => (isOm() ? (data?.dates ?? []) : jmaCoveredDates(data));
+const covered = () => new Set(coveredDates());
 
-function cachedFor(class10) {
-  const kept = saved.cache?.[class10];
+function cachedFor(class10, forSource = source) {
+  const kept = (forSource === 'open-meteo' ? saved.cacheOm : saved.cache)?.[class10];
   return kept?.data && typeof kept.at === 'number' ? kept : null;
+}
+
+async function fetchFor(shown, forSource) {
+  if (forSource !== 'open-meteo') return fetchPlaceForecast(shown);
+  const point = await representativePointFor(shown);
+  if (!point) throw new Error('no representative point');
+  const forecast = await fetchOpenMeteoForecast(point);
+  if (!forecast) throw new Error('open-meteo unavailable');
+  return { ...forecast, point };
 }
 
 async function load(force = false) {
   const shown = place();
-  const kept = cachedFor(shown.class10);
+  const forSource = source;
+  const kept = cachedFor(shown.class10, forSource);
+  const keptData = kept?.data;
   if (kept && !force && Date.now() - kept.at < FORECAST_TTL_MS) {
-    data = kept.data; dataStale = false; loadError = null; render();
+    data = keptData; dataStale = false; loadError = null; render();
     return;
   }
-  if (kept && !data) { data = kept.data; dataStale = true; render(); }
+  if (kept && !data) { data = keptData; dataStale = true; render(); }
   if (loading) return;
   loading = true;
   render();
   try {
-    const fresh = await fetchPlaceForecast(shown);
-    if (place().class10 !== shown.class10) return; // 地点を切り替えた後
+    const fresh = await fetchFor(shown, forSource);
+    if (place().class10 !== shown.class10 || source !== forSource) return; // 切替後
     data = fresh; dataStale = false; loadError = null;
-    saved.cache = { ...(saved.cache ?? {}), [shown.class10]: { at: fresh.fetchedAt, data: fresh } };
+    const key = forSource === 'open-meteo' ? 'cacheOm' : 'cache';
+    saved[key] = { ...(saved[key] ?? {}), [shown.class10]: { at: fresh.fetchedAt, data: fresh } };
     save();
   } catch (error) {
-    if (place().class10 !== shown.class10) return;
+    if (place().class10 !== shown.class10 || source !== forSource) return;
     loadError = error;
-    if (kept) { data = kept.data; dataStale = true; }
+    if (kept) { data = keptData; dataStale = true; }
   } finally {
     loading = false;
     render();
@@ -97,14 +128,16 @@ async function load(force = false) {
 // ── The picture ──
 
 function shownMoment() {
-  const dates = coveredDates(data?.timeSeries);
+  const dates = coveredDates();
   const { date: today, hour: nowHour } = nowJst();
   if (!dates.length) return null;
   let date = pick?.date;
-  if (!date || !dates.includes(date)) date = dates.includes(today) ? today : dates[0];
-  const slots = data.timeSeries.slots.filter(slot => slot.date === date);
-  let hour = pick?.date === date ? pick.hour : date === today ? Math.floor(nowHour) : slots[0].hour;
+  if (!date || !dates.includes(date)) {
+    date = dates.includes(today) ? today : dates.find(one => one >= today) ?? dates[dates.length - 1];
+  }
+  let hour = pick?.date === date ? pick.hour : date === today ? Math.floor(nowHour) : 12;
   hour = Math.min(23, Math.max(0, hour));
+  const slots = data?.timeSeries?.slots?.filter(slot => slot.date === date) ?? [];
   return { date, hour, today, dates, slots };
 }
 
@@ -113,12 +146,22 @@ const shiftDate = (date, days) => {
   return new Date(at + 9 * 3600_000).toISOString().slice(0, 10);
 };
 
-function sourceLine() {
+function sourceLine(moment = null, complement = false) {
   const strings = t();
+  if (isOm()) {
+    const parts = [strings.sourceOm];
+    if (dataStale) parts.push(strings.stale);
+    if (loading) parts.push(strings.updating);
+    return parts.join(' · ');
+  }
   if (!data) return strings.sourceForecastPlain;
+  // 日別表示の日で気温も気象庁のときは「3時間ごと」と言わない
+  const dailyDay = moment && !(data.timeSeries?.slots ?? []).some(slot => slot.date === moment.date);
   const parts = [
     strings.sourceForecast(reportLabel(data.reportDatetime, lang)),
-    tempSource === 'open-meteo' ? strings.sourceTempOm : strings.sourceTempJma,
+    tempSource === 'open-meteo'
+      ? (complement ? strings.sourceTempOmComplement : strings.sourceTempOm)
+      : dailyDay ? strings.sourceTempJmaDaily : strings.sourceTempJma,
   ];
   if (dataStale) parts.push(strings.stale);
   if (loading) parts.push(strings.updating);
@@ -132,48 +175,70 @@ function render() {
   menuBtn.setAttribute('aria-label', strings.menu);
   menuBtn.title = strings.menu;
 
+  const refreshSheet = () => { if (sheet?.dataset.kind === 'menu') fillMenu(sheet); };
   document.body.classList.toggle('no-forecast', !data);
   if (!data) {
     emptyEl.hidden = false;
     emptyEl.innerHTML = loadError
-      ? `<p>${esc(strings.loadFailed)}<br><button type="button" class="link retry">${esc(strings.retry)}</button></p>`
-      : `<p>${esc(strings.loading)}</p>`;
-    sourceEl.textContent = strings.sourceForecastPlain;
+      ? `<p>${esc(isOm() ? strings.loadFailedOm : strings.loadFailed)}<br><button type="button" class="link retry">${esc(strings.retry)}</button></p>`
+      : `<p>${esc(isOm() ? strings.loadingOm : strings.loading)}</p>`;
+    sourceEl.textContent = sourceLine();
+    refreshSheet();
     return;
   }
   emptyEl.hidden = true;
 
   const moment = shownMoment();
   if (!moment) {
-    // VPFD が取れていない: 絵は出せない。週間予報の文字だけ正直に出す。
+    // 辿れる日が無い（気象庁で地域時系列も日別も取れていない等）:
+    // 絵は出せない。週間予報の文字だけ正直に出す。
     emptyEl.hidden = false;
     emptyEl.innerHTML = `<p>${esc(strings.noTimeSeries)}<br>
       <button type="button" class="link open-sheet">${esc(strings.openSheet)}</button> ·
       <button type="button" class="link retry">${esc(strings.retry)}</button></p>`;
     tempSource = data.temps ? 'open-meteo' : 'jma';
     sourceEl.textContent = sourceLine();
+    refreshSheet();
     return;
   }
   const { date, hour, dates } = moment;
-  const hourly = hourlyForDate(data.timeSeries, date);
-  const { temps, source } = pictureTemps(hourly, data.temps?.byHour, date);
-  tempSource = source;
+  const toTemp = c => toTemperature(c, units);
+  let hourly;
+  let picture;
+  if (isOm()) {
+    tempSource = 'open-meteo';
+    hourly = omHourlyForDate(data, date);
+    picture = hourly.map(entry => pictureHourOm(entry, { toTemp, lang }));
+  } else {
+    hourly = complementWithOpenMeteo(jmaHourlyForDate(data, date), data.temps?.codesByHour, date);
+    const picked = pictureTemps(hourly, data.temps?.byHour, date);
+    tempSource = picked.source;
+    // 気温が無い時刻（日別の最高/最低も無い等）は絵が壊れないよう
+    // その日の他の時刻の値で埋める。数字の出典はシートで明示する。
+    const known = picked.temps.find(temp => temp != null) ?? 0;
+    const temps = picked.temps.map(temp => temp ?? known);
+    picture = hourly.map((entry, i) => pictureHour(entry, { toTemp, lang, tempC: temps[i] }));
+  }
   const sun = data.point ? sunTimes(date, data.point.lat, data.point.lon) : null;
-  const previous = data.timeSeries.slots.filter(slot => slot.date === shiftDate(date, -1));
+  const previousDate = shiftDate(date, -1);
+  const previous = dates.includes(previousDate)
+    ? (isOm() ? omHourlyForDate(data, previousDate) : jmaHourlyForDate(data, previousDate)) ?? []
+    : [];
+  const snowed = previous.filter(entry => (isOm()
+    ? wmoCondition(entry.code).condition === 'snow'
+    : (entry.weather ?? '').includes('雪'))).length > 1 ? 1 : 0;
   card.set({
     location: placeName(shown),
-    hourly: hourly.map((entry, i) => pictureHour(entry, {
-      toTemp: c => toTemperature(c, units), lang, tempC: temps[i],
-    })),
+    hourly: picture,
     sunrise: sun?.sunrise, sunset: sun?.sunset,
     unit: units.temperature === 'f' ? 'F' : 'C', clock: 24, hour,
-    before: dates.includes(shiftDate(date, -1)),
+    before: dates.includes(previousDate),
     after: dates.includes(shiftDate(date, 1)),
     from: dates.indexOf(date) * 24,
-    snowed: previous.filter(slot => (slot.weather ?? '').includes('雪')).length > 1 ? 1 : 0,
+    snowed,
   });
-  sourceEl.textContent = sourceLine();
-  if (sheet?.dataset.kind === 'menu') fillMenu(sheet);
+  sourceEl.textContent = sourceLine(moment, hourly?.[hour]?.kind === 'om');
+  refreshSheet();
 }
 
 // ── Picking a time ──
@@ -229,33 +294,69 @@ document.addEventListener('pointerdown', event => {
   if (sheet && !sheet.contains(event.target) && !event.target.closest('#menu-btn')) closeSheet();
 });
 
-/** いま見ている時間の詳細（シート用）。気温の出典で文言が変わる。 */
+/** いま見ている時間の詳細（シート用）。ソースと日別かどうかで文言が変わる。 */
 function detailHtml(moment) {
   const strings = t();
   const { date, hour, today, slots } = moment;
-  const hourly = hourlyForDate(data.timeSeries, date);
-  const entry = hourly[hour];
-  const { temps, source } = pictureTemps(hourly, data.temps?.byHour, date);
   const tempText = temp => (temp == null ? '—' : `${Math.round(toTemperature(temp, units))}°${units.temperature === 'f' ? 'F' : 'C'}`);
   const bits = [];
-  if (!entry.inRange) {
+
+  if (isOm()) {
+    const entry = omHourlyForDate(data, date)[hour];
+    const weather = wmoCondition(entry.code, lang).text ?? strings.weatherUnknown;
+    bits.push(`<strong>${esc(strings.atHour(dayName(date, today, lang), hour))} ${esc(weather)}</strong>`);
+    bits.push(esc(strings.tempOm(tempText(entry.temp), hour)));
+    bits.push(esc(entry.pop != null ? strings.popHourly(Math.round(entry.pop)) : strings.popUnknown));
+    const directionJa = compassJa(entry.windDirection);
+    if (directionJa) {
+      const direction = lang === 'en' ? windDirectionEn(directionJa) : directionJa;
+      const speed = entry.windSpeed != null ? Math.round(entry.windSpeed * 10) / 10 : null;
+      bits.push(esc(strings.wind(direction, speed)));
+    } else {
+      bits.push(esc(strings.windUnknown));
+    }
+    return bits.join('<br>');
+  }
+
+  const hourly = complementWithOpenMeteo(jmaHourlyForDate(data, date), data.temps?.codesByHour, date);
+  const entry = hourly[hour];
+  const { temps, source: pickedSource } = pictureTemps(hourly, data.temps?.byHour, date);
+  if (entry.kind === 'om') {
+    const weather = wmoCondition(entry.wmoCode, lang).text ?? strings.weatherUnknown;
+    bits.push(`<strong>${esc(strings.slotRange(dayName(date, today, lang), entry.slotHour, entry.slotHour + 3))} ${esc(weather)}</strong>`);
+    bits.push(esc(strings.omComplement));
+  } else if (entry.kind === 'daily') {
+    // 日別天気語の全文（遷移を落とさない）と、日別である旨を明示
+    const weather = lang === 'en'
+      ? (jmaWeatherLabelEn(entry.weatherCode, true) ?? weatherWordEn(entry.weather))
+      : (entry.weather ?? strings.weatherUnknown);
+    bits.push(`<strong>${esc(strings.dailyDetail(dayName(date, today, lang), weather))}</strong>`);
+  } else if (!entry.inRange) {
     bits.push(`<strong>${esc(strings.outOfRange(dayName(date, today, lang), slots[0].hour, slots[slots.length - 1].hour + 3))}</strong>`);
   } else {
     const weather = lang === 'en' ? weatherWordEn(entry.weather) : (entry.weather ?? strings.weatherUnknown);
     bits.push(`<strong>${esc(strings.slotRange(dayName(date, today, lang), entry.slotHour, entry.slotHour + 3))} ${esc(weather)}</strong>`);
   }
-  if (source === 'open-meteo') {
+  if (pickedSource === 'open-meteo') {
     bits.push(esc(strings.tempOm(tempText(temps[hour]), hour)));
-  } else if (entry.temp != null) {
+  } else if (entry.kind === 'om' || (entry.kind === 'daily' && entry.slotHour == null)) {
+    bits.push(esc(strings.tempDaily(tempText(entry.tempMax), tempText(entry.tempMin))));
+  } else if (entry.temp != null && entry.slotHour != null) {
     const pointName = lang === 'en'
-      ? (data.timeSeries.pointNameEn ?? data.timeSeries.pointName ?? 'Representative point')
-      : (data.timeSeries.pointName ?? '代表地点');
+      ? (data.timeSeries?.pointNameEn ?? data.timeSeries?.pointName ?? 'Representative point')
+      : (data.timeSeries?.pointName ?? '代表地点');
     bits.push(esc(strings.tempJma(pointName, tempText(entry.temp), entry.slotHour)));
   }
-  if (entry.inRange && entry.pop != null) bits.push(esc(strings.pop6h(entry.pop)));
-  if (entry.inRange && entry.windDirection) {
+  if (entry.pop != null && entry.popKind === '6h') bits.push(esc(strings.pop6h(entry.pop)));
+  else if (entry.pop != null && entry.popKind === 'daily') bits.push(esc(strings.popDaily(entry.pop)));
+  else if (entry.kind === 'daily' || entry.kind === 'om') bits.push(esc(strings.popUnknown));
+  if (entry.windDirection) {
     const direction = lang === 'en' ? windDirectionEn(entry.windDirection) : entry.windDirection;
     bits.push(esc(strings.wind(direction, entry.windSpeed)));
+  } else if (entry.kind === 'daily' || entry.kind === 'om') {
+    const windText = lang === 'en' ? windTextEn(entry.windText) : entry.windText;
+    bits.push(esc(windText ?? strings.windUnknown));
+    if (entry.reliability) bits.push(esc(strings.reliability(entry.reliability)));
   }
   return bits.join('<br>');
 }
@@ -268,13 +369,16 @@ function fillMenu(el) {
   const tempStation = lang === 'en'
     ? (data?.timeSeries?.pointNameEn ?? data?.tempStationName ?? 'the representative point')
     : (data?.tempStationName ?? '代表地点');
-  const notes = data ? strings.notes({
-    office: data.publishingOffice ?? '気象庁',
-    report: reportLabel(data.reportDatetime, lang),
-    weeklyReport: reportLabel(data.weeklyReportDatetime, lang),
-    tempStation,
-    tempSource,
-  }) : [];
+  const notes = !data ? [] : isOm()
+    ? strings.notesOm({ pointName: lang === 'ja' ? data.point?.name : null })
+    : strings.notes({
+      office: data.publishingOffice ?? '気象庁',
+      report: reportLabel(data.reportDatetime, lang),
+      weeklyReport: reportLabel(data.weeklyReportDatetime, lang),
+      tempStation,
+      tempSource,
+    });
+  const weekDays = isOm() ? (data?.days ?? []) : (data?.weeklyDays ?? []);
   $('.sheet-body', el).innerHTML = `
     ${moment ? `<section class="sheet-section">
       <h3 class="sheet-heading">${esc(strings.sheetNow)}</h3>
@@ -282,7 +386,7 @@ function fillMenu(el) {
     </section>` : ''}
     ${data ? `<section class="sheet-section">
       <h3 class="sheet-heading">${esc(strings.weekly)}</h3>
-      <ul class="week-list">${weekHtml(data.weeklyDays ?? [], { units, covered: covered(), lang })}</ul>
+      <ul class="week-list">${weekHtml(weekDays, { units, covered: covered(), lang })}</ul>
     </section>` : ''}
     <section class="sheet-section">
       <h3 class="sheet-heading">${esc(strings.place)}</h3>
@@ -299,6 +403,11 @@ function fillMenu(el) {
         <button type="button" class="toggle" data-action="unit" data-unit="f" aria-pressed="${units.temperature === 'f'}">°F</button>
         <button type="button" class="toggle" data-action="refresh">${esc(strings.refresh)}</button>
       </div>
+      <div class="toggle-row toggle-row-source">
+        <span class="toggle-label">${esc(strings.sourceHeading)}</span>
+        <button type="button" class="toggle" data-action="source" data-source="jma" aria-pressed="${source === 'jma'}">${esc(strings.sourceJma)}</button>
+        <button type="button" class="toggle" data-action="source" data-source="open-meteo" aria-pressed="${source === 'open-meteo'}">${esc(strings.sourceOmName)}</button>
+      </div>
     </section>
     ${notes.map(note => `<p class="sheet-note">${esc(note)}</p>`).join('')}
     <p class="sheet-note">${esc(strings.credit)}</p>`;
@@ -311,13 +420,8 @@ function openMenu() {
     const dayButton = event.target.closest('[data-day]');
     if (dayButton && data) {
       const date = dayButton.dataset.day;
-      const { date: today, hour: nowHour } = nowJst();
-      if (date === today) pick = null;
-      else {
-        const slots = data.timeSeries.slots.filter(slot => slot.date === date);
-        const midday = slots.find(slot => slot.hour <= 12 && 12 < slot.hour + 3);
-        pick = { date, hour: midday ? 12 : slots[0].hour };
-      }
+      const { date: today } = nowJst();
+      pick = date === today ? null : { date, hour: 12 };
       closeSheet();
       render();
       return;
@@ -327,6 +431,20 @@ function openMenu() {
     if (action.dataset.action === 'places') void openPlaces();
     else if (action.dataset.action === 'lang') { lang = action.dataset.lang; save(); render(); }
     else if (action.dataset.action === 'unit') { units = { temperature: action.dataset.unit }; save(); render(); }
+    else if (action.dataset.action === 'source') {
+      const next = weatherSourceOf(action.dataset.source);
+      if (next === source) return;
+      source = next;
+      save();
+      // 別ソースのデータを新しい出典で見せない。前回取得分があればそれを
+      // 明示して出し、無ければ取得中表示にして取り直す。
+      const kept = cachedFor(place().class10);
+      data = kept?.data ?? null;
+      dataStale = Boolean(kept);
+      loadError = null;
+      render();
+      void load();
+    }
     else if (action.dataset.action === 'refresh') void load(true);
   });
 }

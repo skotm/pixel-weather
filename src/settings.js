@@ -9,6 +9,10 @@
 
 export const PLACES_MAX = 12;
 
+/** 天気のソース: 気象庁（初期値）か Open-Meteo か。保存が無ければ気象庁。 */
+export const WEATHER_SOURCES = ['jma', 'open-meteo'];
+export const weatherSourceOf = saved => (WEATHER_SOURCES.includes(saved) ? saved : 'jma');
+
 /** 初期地点: 東京地方。 */
 export const DEFAULT_PLACE = Object.freeze({
   class10: '130010', office: '130000', name: '東京地方', sub: '東京都',

@@ -2,8 +2,11 @@
 // Derived from atmos-weather-app (https://github.com/samsaraserenade/atmos-weather-app),
 // modified for this app: the weather in words, an icon, and the picture's
 // condition, from the Japan Meteorological Agency's weather words (地域時系列
-// 予報 VPFD) and weather codes (府県・週間予報). The code table and the
-// transition handling follow a proven JMA data layer.
+// 予報 VPFD) and weather codes (府県・週間予報), and — when Open-Meteo is
+// chosen as the weather source — from WMO weather codes (the words and icons
+// follow atmos-weather-app's conditions.js; the picture's condition and
+// intensity follow chatcn Pixel weather's fromWeatherCode). The JMA code
+// table and the transition handling follow a proven JMA data layer.
 
 // 気象庁天気コード → 天気文。コードは先頭の数字が「始まりの天気」
 // （1=晴 2=曇 3=雨 4=雪）で、遷移（時々・後・一時雨か雪など）は
@@ -269,4 +272,62 @@ export function weatherWordEn(word) {
   if (cloudy) return "Cloudy";
   if (clear) return "Sunny";
   return "Cloudy";
+}
+
+// ── WMO 天気コード（Open-Meteo）──
+// 天気のソースに Open-Meteo を選んだとき用。英語の言葉とアイコンは
+// atmos-weather-app の conditions.js（GPL-3.0）由来、日本語の言葉は
+// その訳。絵の condition と強さは chatcn Pixel weather 公式例の
+// fromWeatherCode と同じ区切り・強さにする。
+export const WMO_WEATHER = {
+  0: { ja: '快晴', en: 'Clear', icon: 'clear' },
+  1: { ja: 'ほぼ晴れ', en: 'Mostly clear', icon: 'clear' },
+  2: { ja: '晴れ時々くもり', en: 'Partly cloudy', icon: 'partly' },
+  3: { ja: 'くもり', en: 'Overcast', icon: 'overcast' },
+  45: { ja: '霧', en: 'Fog', icon: 'fog' },
+  48: { ja: '着氷性の霧', en: 'Freezing fog', icon: 'fog' },
+  51: { ja: '弱い霧雨', en: 'Light drizzle', icon: 'drizzle' },
+  53: { ja: '霧雨', en: 'Drizzle', icon: 'drizzle' },
+  55: { ja: '強い霧雨', en: 'Heavy drizzle', icon: 'drizzle' },
+  56: { ja: '弱い着氷性の霧雨', en: 'Freezing drizzle', icon: 'sleet' },
+  57: { ja: '強い着氷性の霧雨', en: 'Heavy freezing drizzle', icon: 'sleet' },
+  61: { ja: '弱い雨', en: 'Light rain', icon: 'rain' },
+  63: { ja: '雨', en: 'Rain', icon: 'rain' },
+  65: { ja: '強い雨', en: 'Heavy rain', icon: 'heavy-rain' },
+  66: { ja: '弱い着氷性の雨', en: 'Freezing rain', icon: 'sleet' },
+  67: { ja: '強い着氷性の雨', en: 'Heavy freezing rain', icon: 'sleet' },
+  71: { ja: '弱い雪', en: 'Light snow', icon: 'snow' },
+  73: { ja: '雪', en: 'Snow', icon: 'snow' },
+  75: { ja: '強い雪', en: 'Heavy snow', icon: 'heavy-snow' },
+  77: { ja: '霧雪', en: 'Snow grains', icon: 'snow' },
+  80: { ja: '弱いにわか雨', en: 'Light showers', icon: 'showers' },
+  81: { ja: 'にわか雨', en: 'Showers', icon: 'showers' },
+  82: { ja: '激しいにわか雨', en: 'Heavy showers', icon: 'heavy-rain' },
+  85: { ja: 'にわか雪', en: 'Snow showers', icon: 'snow' },
+  86: { ja: '強いにわか雪', en: 'Heavy snow showers', icon: 'heavy-snow' },
+  95: { ja: '雷雨', en: 'Thunderstorm', icon: 'thunder' },
+  96: { ja: '雷雨・ひょう', en: 'Thunderstorm, hail', icon: 'hail' },
+  99: { ja: '雷雨・強いひょう', en: 'Thunderstorm, heavy hail', icon: 'hail' },
+};
+
+/** WMO 天気コード → { text, icon, condition, intensity }。未知のコードは text が null。 */
+export function wmoCondition(code, lang = 'ja') {
+  const known = WMO_WEATHER[code];
+  const is = (condition, intensity = 1) => ({
+    text: known ? known[lang === 'en' ? 'en' : 'ja'] : null,
+    icon: known?.icon ?? 'cloudy',
+    condition,
+    intensity,
+  });
+  if (!Number.isFinite(code)) return is('cloudy');
+  if (code >= 95) return is('storm', code === 95 ? 0.8 : 1);
+  if (code >= 85) return is('snow', code === 85 ? 0.5 : 1);
+  if (code >= 80) return is('rain', code === 80 ? 0.5 : code === 81 ? 0.75 : 1);
+  if (code >= 71) return is('snow', code === 73 ? 0.7 : code === 75 ? 1 : 0.4);
+  if (code >= 61) return is('rain', code === 65 || code === 67 ? 1 : code === 63 ? 0.7 : 0.4);
+  if (code >= 51) return is('rain', code === 55 || code === 57 ? 0.4 : code === 53 ? 0.3 : 0.2);
+  if (code >= 45) return is('fog');
+  if (code === 3) return is('cloudy');
+  if (code === 2) return is('partly-cloudy');
+  return is('clear');
 }

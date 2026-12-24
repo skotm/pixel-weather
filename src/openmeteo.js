@@ -1,13 +1,18 @@
 // pixel-weather (ピクセル天気) — GPL-3.0 (see LICENSE).
-// 気温だけ Open-Meteo の時間別予報を使う。天気の言葉・絵の条件・週間・
-// 降水確率・風は気象庁のまま（src/jma.js）で、ここが受け持つのは
-// 絵の下の気温バーと大きな気温数字の1時間刻みの値だけ。
+// Open-Meteo の時間別予報。天気のソースが気象庁のときは、ここが受け持つ
+// のは絵の下の気温バーと大きな気温数字の1時間刻みの気温だけで、天気の
+// 言葉・絵の条件・週間・降水確率・風は気象庁（src/jma.js）。天気の
+// ソースに Open-Meteo を選んだときは、天気・気温・降水確率・風・週間
+// すべてをここから取る（7日分、時間別）。
 // 座標は区域の代表地点（気象庁 forecast_area.json 対応表のアメダス観測所）。
 //
 // Open-Meteo の無料APIは非商用のみ。データ自体は CC BY 4.0 で、出典表示
 // （画面の出典行とシート注記、README）が要る。
-// 取得に失敗したら null を返し、呼び出し側が気象庁の3時間気温へ
-// フォールバックして、その旨を表示する。
+// 気温だけの取得に失敗したら呼び出し側が気象庁の気温へフォールバック
+// して、その旨を表示する。Open-Meteo ソースの取得失敗は勝手に気象庁へ
+// 切り替えず、失敗として表示する（前回取得分があればその旨明示）。
+
+import { wmoCondition } from './conditions.js';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
 
@@ -15,9 +20,13 @@ export function openMeteoUrl(lat, lon) {
   const params = new URLSearchParams({
     latitude: String(lat),
     longitude: String(lon),
-    hourly: 'temperature_2m',
+    // 気温バー用に加え、気象庁モードで地域時系列予報の範囲外の天気を
+    // 3時間スロットで補完するための weather_code も一緒に取る
+    hourly: 'temperature_2m,weather_code',
     timezone: 'Asia/Tokyo',
-    forecast_days: '3',
+    // 今日の早い時刻（過去側）を埋めるため昨日分から、週間分（7日先）まで
+    past_days: '1',
+    forecast_days: '8',
   });
   return `${API}?${params}`;
 }
@@ -41,14 +50,56 @@ export function normalizeOpenMeteo(json) {
   return Object.keys(byHour).length ? byHour : null;
 }
 
-/** 代表地点の時間別気温を取る。失敗は例外（呼び出し側でフォールバック）。 */
+/** Open-Meteo の時間別 weather_code を { 'YYYY-MM-DDTHH': WMOコード } に。 */
+export function normalizeOpenMeteoCodes(json) {
+  const times = json?.hourly?.time;
+  const codes = json?.hourly?.weather_code;
+  if (!Array.isArray(times) || !Array.isArray(codes) || times.length !== codes.length) return null;
+  const byHour = {};
+  times.forEach((time, i) => {
+    if (typeof time === 'string' && time.length >= 13 && Number.isFinite(codes[i])) {
+      byHour[time.slice(0, 13)] = codes[i];
+    }
+  });
+  return Object.keys(byHour).length ? byHour : null;
+}
+
+/**
+ * 代表地点の時間別気温と weather_code を取る。
+ * 失敗は例外（呼び出し側で気象庁の気温・日別天気語へフォールバック）。
+ */
 export async function fetchHourlyTemps(point, { signal, fetchImpl = fetch } = {}) {
   if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return null;
   const response = await fetchImpl(openMeteoUrl(point.lat, point.lon), { signal });
   if (!response.ok) throw new Error(`open-meteo ${response.status}`);
-  const byHour = normalizeOpenMeteo(await response.json());
+  const json = await response.json();
+  const byHour = normalizeOpenMeteo(json);
   if (!byHour) throw new Error('open-meteo parse failed');
-  return { byHour, fetchedAt: Date.now() };
+  return { byHour, codesByHour: normalizeOpenMeteoCodes(json), fetchedAt: Date.now() };
+}
+
+/**
+ * 気象庁モードで地域時系列予報（VPFD）の範囲外の時刻を、Open-Meteo の
+ * weather_code の3時間スロットで補完する。スロット開始時刻のコードを
+ * 区間（開始〜開始+3時間）の天気とし、kind: 'om' とする（表示側で
+ * 「範囲外はOpen-Meteo（3時間ごと）」と明示する）。降水確率・風・
+ * 日別気温は元のエントリ（日別予報由来）のものを残す。コードが無い
+ * 時刻は元のまま（日別天気語のフォールバック）。
+ */
+export function complementWithOpenMeteo(entries, codesByHour, date) {
+  if (!entries || !codesByHour) return entries;
+  const next = new Date(Date.parse(`${date}T00:00:00+09:00`) + 86400_000 + 9 * 3600_000)
+    .toISOString().slice(0, 10);
+  return entries.map(entry => {
+    if (entry.kind === 'slot') return entry;
+    const slotHour = entry.hour === 24 ? 24 : entry.hour - (entry.hour % 3);
+    const key = slotHour === 24
+      ? `${next}T00`
+      : `${date}T${String(slotHour).padStart(2, '0')}`;
+    const code = codesByHour[key];
+    if (!Number.isFinite(code)) return entry;
+    return { ...entry, kind: 'om', slotHour, wmoCode: code, weather: null, weatherCode: null };
+  });
 }
 
 /** ある日の0時〜翌0時の気温（25件）。無い時刻は null。 */
@@ -78,4 +129,117 @@ export function pictureTemps(hourlyEntries, byHour, date) {
     return { temps: om.map((temp, hour) => temp ?? om[23]), source: 'open-meteo' };
   }
   return { temps: hourlyEntries.map(entry => entry.temp), source: 'jma' };
+}
+
+// ── 天気のソースが Open-Meteo のとき ──
+
+export function openMeteoForecastUrl(lat, lon) {
+  const params = new URLSearchParams({
+    latitude: String(lat),
+    longitude: String(lon),
+    hourly: 'temperature_2m,weather_code,precipitation_probability,wind_speed_10m,wind_direction_10m',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
+    timezone: 'Asia/Tokyo',
+    forecast_days: '7',
+    wind_speed_unit: 'ms',
+  });
+  return `${API}?${params}`;
+}
+
+const finiteOrNull = value => (Number.isFinite(value) ? value : null);
+
+/**
+ * Open-Meteo の予報一式（時間別＋日別）を表示用に整える。
+ * byHour: { 'YYYY-MM-DDTHH': { temp, code, pop, windSpeed, windDirection } }
+ *   （pop は降水確率%、windSpeed は m/s、windDirection は度）
+ * days: 週間表示用の日別（天気コード・最高/最低・降水確率の最大）
+ * dates: 絵で辿れる日（時間別の気温と天気コードが24時間そろう日）
+ * 形が違えば null。
+ */
+export function normalizeOpenMeteoForecast(json) {
+  const hourly = json?.hourly;
+  const daily = json?.daily;
+  if (!Array.isArray(hourly?.time) || !Array.isArray(daily?.time)) return null;
+  const column = (block, name, length) => {
+    const values = Array.isArray(block?.[name]) ? block[name] : [];
+    return Array.from({ length }, (_, i) => finiteOrNull(values[i]));
+  };
+  const times = hourly.time;
+  const temps = column(hourly, 'temperature_2m', times.length);
+  const codes = column(hourly, 'weather_code', times.length);
+  const pops = column(hourly, 'precipitation_probability', times.length);
+  const windSpeeds = column(hourly, 'wind_speed_10m', times.length);
+  const windDirections = column(hourly, 'wind_direction_10m', times.length);
+  const byHour = {};
+  times.forEach((time, i) => {
+    if (typeof time !== 'string' || time.length < 13) return;
+    byHour[time.slice(0, 13)] = {
+      temp: temps[i], code: codes[i], pop: pops[i],
+      windSpeed: windSpeeds[i], windDirection: windDirections[i],
+    };
+  });
+  const dayCount = daily.time.length;
+  const dayCodes = column(daily, 'weather_code', dayCount);
+  const dayMax = column(daily, 'temperature_2m_max', dayCount);
+  const dayMin = column(daily, 'temperature_2m_min', dayCount);
+  const dayPops = column(daily, 'precipitation_probability_max', dayCount);
+  const days = daily.time
+    .map((date, i) => (typeof date === 'string' && date.length >= 10 ? {
+      date: date.slice(0, 10),
+      wmoCode: dayCodes[i],
+      tempMax: dayMax[i],
+      tempMin: dayMin[i],
+      pop: dayPops[i],
+      reliability: null,
+    } : null))
+    .filter(Boolean);
+  const dates = days.map(day => day.date).filter(date =>
+    Array.from({ length: 24 }, (_, hour) => byHour[`${date}T${String(hour).padStart(2, '0')}`])
+      .every(entry => entry && entry.temp != null && entry.code != null));
+  if (!dates.length) return null;
+  return { byHour, days, dates };
+}
+
+/** 代表地点の Open-Meteo 予報一式を取る。失敗は例外（呼び出し側で表示）。 */
+export async function fetchOpenMeteoForecast(point, { signal, fetchImpl = fetch } = {}) {
+  if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return null;
+  const response = await fetchImpl(openMeteoForecastUrl(point.lat, point.lon), { signal });
+  if (!response.ok) throw new Error(`open-meteo ${response.status}`);
+  const forecast = normalizeOpenMeteoForecast(await response.json());
+  if (!forecast) throw new Error('open-meteo parse failed');
+  return { ...forecast, fetchedAt: Date.now() };
+}
+
+/** ある日の時間別（25件、翌0時を含む）。辿れない日は null。 */
+export function omHourlyForDate(forecast, date) {
+  if (!forecast?.dates?.includes(date)) return null;
+  const next = new Date(Date.parse(`${date}T00:00:00+09:00`) + 86400_000 + 9 * 3600_000)
+    .toISOString().slice(0, 10);
+  return Array.from({ length: 25 }, (_, hour) => {
+    const key = hour === 24 ? `${next}T00` : `${date}T${String(hour).padStart(2, '0')}`;
+    const entry = forecast.byHour[key] ?? forecast.byHour[`${date}T23`] ?? {};
+    return { hour, ...entry };
+  });
+}
+
+/** 絵に渡す1時間分（Open-Meteo）: { temp, condition, intensity, label }。 */
+export function pictureHourOm(entry, { toTemp = c => c, lang = 'ja' } = {}) {
+  const { text, condition, intensity } = wmoCondition(entry?.code, lang);
+  return {
+    temp: entry?.temp == null ? null : toTemp(entry.temp),
+    condition,
+    intensity,
+    label: text ?? '—',
+  };
+}
+
+const COMPASS_JA = [
+  '北', '北北東', '北東', '東北東', '東', '東南東', '南東', '南南東',
+  '南', '南南西', '南西', '西南西', '西', '西北西', '北西', '北北西',
+];
+
+/** 風向（度）→ 16方位の日本語。英語は i18n の windDirectionEn で引く。 */
+export function compassJa(degrees) {
+  if (!Number.isFinite(degrees)) return null;
+  return COMPASS_JA[Math.round(((degrees % 360) + 360) % 360 / 22.5) % 16];
 }

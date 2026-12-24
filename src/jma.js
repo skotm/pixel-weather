@@ -10,7 +10,10 @@
 //   区域と観測所の対応表  forecast/const/forecast_area.json
 //   アメダス観測所表      amedas/const/amedastable.json（代表座標・現在地の逆引き）
 
-import { conditionFromCode, conditionFromWord, jmaWeatherLabel, weatherWordEn } from './conditions.js';
+import {
+  conditionFromCode, conditionFromWord, jmaWeatherLabel, jmaWeatherLabelEn, weatherWordEn,
+  wmoCondition,
+} from './conditions.js';
 import { fetchHourlyTemps } from './openmeteo.js';
 
 const BASE = 'https://www.jma.go.jp/bosai';
@@ -227,40 +230,129 @@ export function hourlyForDate(timeSeries, date) {
       const base = next ?? slots[slots.length - 1];
       hours.push({
         hour, temp: next?.temp ?? timeSeries.endTemp?.[endKey] ?? base.temp,
-        weather: base.weather, pop: base.pop, windDirection: base.windDirection, windSpeed: base.windSpeed,
-        slotHour: base.hour, inRange: Boolean(next),
+        weather: base.weather, pop: base.pop, popKind: base.pop != null ? '6h' : null,
+        windDirection: base.windDirection, windSpeed: base.windSpeed,
+        slotHour: base.hour, inRange: Boolean(next), kind: next ? 'slot' : 'none',
       });
       continue;
     }
     const { slot, inRange } = slotAt(hour);
     hours.push({
       hour, temp: slot.temp, weather: slot.weather, pop: slot.pop,
+      popKind: slot.pop != null ? '6h' : null,
       windDirection: slot.windDirection, windSpeed: slot.windSpeed,
-      slotHour: slot.hour, inRange,
+      slotHour: slot.hour, inRange, kind: inRange ? 'slot' : 'none',
     });
   }
   return hours;
 }
 
 /**
+ * その日の日別予報（府県予報の短期があればそちら、無ければ週間予報）。
+ * 天気語は遷移（時々・後・一時）を落とさない全文で持つ。
+ */
+export function dailyForDate(forecast, date) {
+  const short = (forecast?.shortDays ?? []).find(day => day.date === date);
+  const weekly = (forecast?.weeklyDays ?? []).find(day => day.date === date);
+  if (!short && !weekly) return null;
+  const weather = short?.weather ?? weekly?.weather ?? null;
+  const weatherCode = short?.weatherCode ?? weekly?.weatherCode ?? null;
+  if (!weather && !weatherCode) return null;
+  return {
+    date,
+    weather: weather ?? jmaWeatherLabel(weatherCode),
+    weatherCode,
+    // 降水確率: 府県予報の6時間値があれば時間帯で引けるよう残し、
+    // 無ければ週間予報の日別の値を使う（どちらかは popKind で明示）
+    pops6h: short?.pops ?? [],
+    popDaily: weekly?.pop ?? null,
+    windText: short?.wind ?? null,
+    tempMin: short?.tempMin ?? weekly?.tempMin ?? null,
+    tempMax: short?.tempMax ?? weekly?.tempMax ?? null,
+    reliability: weekly?.reliability ?? null,
+  };
+}
+
+/** 絵で辿れる日: 地域時系列予報の日＋日別予報（府県・週間）のある日。 */
+export function jmaCoveredDates(forecast) {
+  const dates = new Set(coveredDates(forecast?.timeSeries));
+  for (const day of [...(forecast?.shortDays ?? []), ...(forecast?.weeklyDays ?? [])]) {
+    if (dailyForDate(forecast, day.date)) dates.add(day.date);
+  }
+  return [...dates].sort();
+}
+
+/**
+ * ある日の絵用24時間分（25件）。地域時系列予報（VPFD）のスロット内は
+ * その3時間区間の天気（kind: 'slot'）、範囲外の時刻と VPFD の無い日は
+ * 府県・週間予報の日別天気語（kind: 'daily'、時間別予報ではないことを
+ * 表示側で明示する）。日別も無い日は null。
+ * 日別の気温（フォールバック用）は最高気温で、シートでは最高/最低を
+ * 日別として出す。降水確率は6時間値がその時刻を覆えばそれを、無ければ
+ * 日別の値を、どちらも無ければ null（popKind で区別する）。
+ */
+export function jmaHourlyForDate(forecast, date) {
+  const daily = dailyForDate(forecast, date);
+  const slots = hourlyForDate(forecast?.timeSeries, date);
+  if (!daily && !slots) return null;
+  const dailyEntry = hour => {
+    const covering = (daily?.pops6h ?? []).find(slot => {
+      const start = Number(slot.dateTime.slice(11, 13));
+      return slot.dateTime.slice(0, 10) === date && start <= hour && hour < start + 6;
+    });
+    return {
+      hour,
+      temp: daily?.tempMax ?? daily?.tempMin ?? null,
+      weather: daily?.weather ?? null,
+      weatherCode: daily?.weatherCode ?? null,
+      pop: covering?.pop ?? daily?.popDaily ?? null,
+      popKind: covering?.pop != null ? '6h' : daily?.popDaily != null ? 'daily' : null,
+      windDirection: null, windSpeed: null, windText: daily?.windText ?? null,
+      tempMin: daily?.tempMin ?? null, tempMax: daily?.tempMax ?? null,
+      reliability: daily?.reliability ?? null,
+      slotHour: null, inRange: false, kind: 'daily',
+    };
+  };
+  if (!slots) {
+    return Array.from({ length: 25 }, (_, hour) => ({ ...dailyEntry(hour === 24 ? 23 : hour), hour }));
+  }
+  return slots.map(entry => {
+    if (entry.kind === 'slot') return entry;
+    if (!daily) return entry;
+    // VPFD の範囲外の時刻: 天気は日別天気語、気温のフォールバックは
+    // 最も近いスロットの値を残す（シートでその時刻を明示する）
+    return { ...dailyEntry(entry.hour === 24 ? 23 : entry.hour), hour: entry.hour, temp: entry.temp, slotHour: entry.slotHour };
+  });
+}
+
+/**
  * 絵に渡す1時間分: { temp, condition, intensity, label }。
  * 天気・label は気象庁の天気語（英語表示では英語の言葉）。
  * tempC を渡すと気温だけ差し替える（Open-Meteo の時間別気温）。
- * 天気が範囲外でも気温の実値がある場合は、label は範囲外のまま
- * 気温だけ実値を出す（出典行とシートで役割分担を明示する）。
+ * 日別表示（kind: 'daily'）は天気語の全文に「（日別）」を添え、
+ * 時間別予報のように見せない。日別も無い範囲外は「予報の範囲外」。
  */
 export function pictureHour(hourlyEntry, { toTemp = c => c, lang = 'ja', tempC = undefined } = {}) {
-  const { condition, intensity } = conditionFromWord(hourlyEntry.weather, hourlyEntry.windSpeed);
   const temp = tempC === undefined ? hourlyEntry.temp : tempC;
+  const shown = temp == null ? null : toTemp(temp);
+  if (hourlyEntry.kind === 'om') {
+    // 地域時系列予報の範囲外を Open-Meteo の3時間スロットで補完した時刻
+    const { text, condition, intensity } = wmoCondition(hourlyEntry.wmoCode, lang);
+    return { temp: shown, condition, intensity, label: text ?? '—' };
+  }
+  if (hourlyEntry.kind === 'daily') {
+    const fromCode = hourlyEntry.weatherCode ? conditionFromCode(hourlyEntry.weatherCode) : null;
+    const { condition, intensity } = fromCode ?? conditionFromWord(hourlyEntry.weather);
+    const label = lang === 'en'
+      ? `${jmaWeatherLabelEn(hourlyEntry.weatherCode) ?? weatherWordEn(hourlyEntry.weather)} (daily)`
+      : `${hourlyEntry.weather ?? '—'}（日別）`;
+    return { temp: shown, condition, intensity, label };
+  }
+  const { condition, intensity } = conditionFromWord(hourlyEntry.weather, hourlyEntry.windSpeed);
   const label = hourlyEntry.inRange
     ? (lang === 'en' ? weatherWordEn(hourlyEntry.weather) : (hourlyEntry.weather ?? '—'))
     : (lang === 'en' ? 'Outside forecast range' : '予報の範囲外');
-  return {
-    temp: temp == null ? null : toTemp(temp),
-    condition,
-    intensity,
-    label,
-  };
+  return { temp: shown, condition, intensity, label };
 }
 
 // ── 区域の検索と特定 ──
@@ -383,6 +475,16 @@ export const loadForecastArea = signal => loadConst('forecast/const/forecast_are
 export const loadAmedasTable = signal => loadConst('amedas/const/amedastable.json', signal);
 
 /**
+ * 区域の代表地点（対応表の先頭の観測所）。天気のソースが Open-Meteo の
+ * とき、座標ベースの予報を取る地点に使う。無ければ null。
+ */
+export async function representativePointFor(place, { signal } = {}) {
+  const [forecastArea, amedasTable] = await Promise.all([loadForecastArea(signal), loadAmedasTable(signal)]);
+  const station = representativePoint(forecastArea, amedasTable, place.office, place.class10)[0];
+  return station ? { name: station.name, lat: station.lat, lon: station.lon } : null;
+}
+
+/**
  * 地点（一次細分区域）の予報一式を取る。
  * 府県・週間予報が取れなければ例外。VPFD だけ失敗した場合は
  * timeSeries: null / timeSeriesFailed: true で返し、週間表示は続ける。
@@ -434,3 +536,4 @@ export async function fetchPlaceForecast(place, { signal } = {}) {
 }
 
 export { conditionFromCode };
+
