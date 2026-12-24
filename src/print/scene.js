@@ -1529,6 +1529,57 @@ export function createScene() {
 }
 
 /* -------------------------------------------------------------------------------------------------
+ * The temperature strip under the land: a bar an hour, the hour on screen
+ * riding over them as the sun or the moon (or what is falling). Restored
+ * from the original component; the geometry is in cells, relative to the
+ * composition's own left edge, and painter.js puts it on the canvas.
+ * -----------------------------------------------------------------------------------------------*/
+
+/** Where the first bar stands, the pitch and width of a bar, in cells. */
+export const STRIP = { x0: 10 * K, pitch: 5 * K, bar: 3 * K };
+
+/** How high an hour's bar rises, in units: the day's low is the floor. */
+export function stripRise(temps) {
+  const low = Math.min(...temps)
+  const range = Math.max(14, Math.max(...temps) - low)
+  return temps.map((temp) => ((temp - low) / range) * 12.04)
+}
+
+/**
+ * The strip at hour `h` (fractional while it travels): 24 bars, each
+ * { x, height, ink, falls } in cells, and the thumb { x, night, condition }
+ * riding over the hour on screen. Bars near the thumb swell a little and
+ * duck under it, as in the original.
+ */
+export function temperatureStrip(day, h) {
+  const temps = day.hours.slice(0, day.bars).map((hour) => hour.temp)
+  const rises = stripRise(temps)
+  const thumbX = STRIP.x0 + STRIP.bar / 2 + clamp(h, 0, day.bars - 1) * STRIP.pitch
+  const bars = temps.map((temp, i) => {
+    const x = STRIP.x0 + STRIP.pitch * i
+    const dist = (x + STRIP.bar / 2 - thumbX) / STRIP.pitch
+    const swell = Math.exp(-dist * dist * 0.42) * 2.2
+    const duck = clamp((Math.abs(dist) - 0.95) / 0.6, 0, 1)
+    const condition = day.hours[i].condition
+    return {
+      x,
+      height: Math.round(Math.max(2, 2.6 + rises[i] + swell) * duck * K),
+      ink: i < h ? 2 : 1,
+      falls: condition === "rain" || condition === "snow" || condition === "storm",
+    }
+  })
+  const at = clamp(Math.round(h), 0, day.last)
+  return {
+    bars,
+    thumb: {
+      x: thumbX,
+      night: nightAt(day.solar(clamp(h, 0, 23.999))),
+      condition: day.hours[at].condition ?? "clear",
+    },
+  }
+}
+
+/* -------------------------------------------------------------------------------------------------
  * Words
  * -----------------------------------------------------------------------------------------------*/
 

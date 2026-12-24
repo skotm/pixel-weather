@@ -9,7 +9,7 @@
 //   card.set({ location, hourly, sunrise, sunset, unit, clock, hour, from, snowed, before, after })
 //                                               before, after: there's a day to go on to over midnight
 //   card.destroy()
-import { K, LAND, conditionLabel, createDay, hourLabel, paletteAt } from './scene.js';
+import { K, LAND, STRIP, conditionLabel, createDay, hourLabel, paletteAt } from './scene.js';
 
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -17,8 +17,8 @@ const css = c => `rgb(${c.join(' ')})`;
 
 /** The composition's own width in cells: the narrowest the picture is. */
 const CARD = 276;
-/** Rows under the land, for the days, and the least they take in pixels while there's sky to spare. */
-const FOOT = 50, FOOT_PX = 118;
+/** Rows under the land, for the temperature strip, and the least they take in pixels while there's sky to spare. */
+const FOOT = 64, FOOT_PX = 150;
 /** The hours a pull across the whole window goes: with a finger, and with the mouse held still (as felt right by hand). */
 const REACH = 15, HELD = 8;
 /** The widest the scene is drawn. */
@@ -60,6 +60,7 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
   stage.insertAdjacentHTML('beforeend', `<canvas class="picture" aria-hidden="true"></canvas>
     <div class="card" role="slider" tabindex="0" aria-label="Hour of the day" aria-valuemin="0">
       <div class="card-words"><div class="card-line"><span class="card-place"></span> · <span class="card-hour"></span></div><div class="card-sky"></div></div><div class="card-temp"></div>
+      <div class="card-axis" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span></div>
     </div>`);
   const $ = selector => stage.querySelector(selector);
   const card = $('.card'), hourEl = $('.card-hour'), tempEl = $('.card-temp'), placeEl = $('.card-place'), skyEl = $('.card-sky');
@@ -110,6 +111,11 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     painter.postMessage({ size: { cells, rows, up, cell, scale } });
     stage.style.setProperty('--card-foot', `${(up + LAND) * cell}px`);
     stage.style.setProperty('--cell', `${cell}px`);
+    // The strip's base and where its first bar stands, for the axis labels.
+    const x0 = Math.floor((cells - CARD) / 2);
+    stage.style.setProperty('--strip-base', `${38 * cell}px`);
+    stage.style.setProperty('--strip-x', `${(x0 + STRIP.x0 + STRIP.bar / 2) * cell}px`);
+    stage.style.setProperty('--strip-pitch', `${STRIP.pitch * cell}px`);
   }
 
   /** The hour on its springs, `now`; true while it's moving. */

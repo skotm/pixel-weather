@@ -3,13 +3,16 @@
 // modified for this app: the places you added, checked. A place is a Japan
 // Meteorological Agency 一次細分区域 (class10):
 //
-//   { class10, office, name, sub }   name: 区域名（東京地方）, sub: 都道府県名（東京都）
+//   { class10, office, name, sub, enName, subEn }
+//   name: 区域名（東京地方）, sub: 都道府県名（東京都）,
+//   enName/subEn: area.json の英語名（Tokyo Region / Tokyo）。無いこともある。
 
 export const PLACES_MAX = 12;
 
 /** 初期地点: 東京地方。 */
 export const DEFAULT_PLACE = Object.freeze({
   class10: '130010', office: '130000', name: '東京地方', sub: '東京都',
+  enName: 'Tokyo Region', subEn: 'Tokyo',
 });
 
 const text = (value, max) => (typeof value === 'string' ? value.replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().slice(0, max) : '');
@@ -25,7 +28,11 @@ export function placesOf(state) {
     const office = code(place?.office);
     if (!class10 || !office || seen.has(class10)) continue;
     seen.add(class10);
-    out.push({ class10, office, name: text(place.name, 40) || '区域', sub: text(place.sub, 40) });
+    out.push({
+      class10, office,
+      name: text(place.name, 40) || '区域', sub: text(place.sub, 40),
+      enName: text(place.enName, 60), subEn: text(place.subEn, 60),
+    });
     if (out.length >= PLACES_MAX) break;
   }
   return out;

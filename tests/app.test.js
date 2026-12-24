@@ -6,12 +6,14 @@ import assert from 'node:assert/strict';
 import { PLACES_MAX, placesOf, shownPlace } from '../src/settings.js';
 import { dayNameJa, nowJst, temperature, unitsOf, weekdayJa } from '../src/units.js';
 import { sunTimes } from '../src/sun.js';
-import { daysHtml, weekHtml } from '../src/ui/rows.js';
+import { weekHtml } from '../src/ui/rows.js';
+import { dayName, languageOf, reportLabel, stringsOf } from '../src/i18n.js';
+import { temperatureStrip, stripRise } from '../src/print/scene.js';
 import { createDay, createScene, paletteAt, widen, CW, SH } from '../src/print/scene.js';
 import { inkIcon, pixelIcon, pixelIconSize, iconGrid, colourOf, ICON_NAMES, GRID } from '../src/ui/pixel-icons.js';
 
-const tokyo = { class10: '130010', office: '130000', name: '東京地方', sub: '東京都' };
-const osaka = { class10: '270000', office: '270000', name: '大阪府', sub: '大阪府' };
+const tokyo = { class10: '130010', office: '130000', name: '東京地方', sub: '東京都', enName: 'Tokyo Region', subEn: 'Tokyo' };
+const osaka = { class10: '270000', office: '270000', name: '大阪府', sub: '大阪府', enName: 'Osaka', subEn: 'Osaka' };
 
 test('places: checked, none twice, at most twelve; shown falls back to Tokyo', () => {
   const many = Array.from({ length: 20 }, (_, i) => ({ class10: `1300${String(i).padStart(2, '0')}`, office: '130000', name: `区域${i}`, sub: '' }));
@@ -51,19 +53,55 @@ const weeklyDays = [
   { date: '2026-12-27', weatherCode: '300', weather: '雨', pop: 80, reliability: 'C', tempMin: 7, tempMax: 11 },
 ];
 
-test('the days under the picture, and the week in words', () => {
+test('the week in words, in the sheet; covered days are buttons', () => {
   const covered = new Set(['2026-12-24', '2026-12-25']);
-  const days = daysHtml(weeklyDays, { chosen: '2026-12-24', covered, units: { temperature: 'c' } });
-  assert.equal((days.match(/data-day=/g) || []).length, 3);
-  assert.match(days, /class="day on"\s+data-day="2026-12-24"/);
-  assert.match(days, /data-day="2026-12-27" data-week="1"/, '絵で辿れない日は週間表示へ');
-  assert.match(days, />13°</);
   const week = weekHtml(weeklyDays, { units: { temperature: 'c' }, covered });
   assert.match(week, /曇一時雨/);
   assert.match(week, /降水確率 80%/);
   assert.match(week, /信頼度 C/);
   assert.match(week, /絵で辿れます/);
+  assert.equal((week.match(/data-day=/g) || []).length, 2, '絵で辿れる日だけボタン');
+  const weekEn = weekHtml(weeklyDays, { units: { temperature: 'c' }, covered, lang: 'en' });
+  assert.match(weekEn, /Cloudy · brief rain/, '遷移を落とさない英語');
+  assert.match(weekEn, /Chance of rain 80%/);
+  assert.match(weekEn, /Reliability C/);
+  assert.doesNotMatch(weekEn, /[ぁ-んァ-ヶ一-龠]/, '英語表示に日本語が残らない');
   for (const name of ICON_NAMES) assert.match(inkIcon(name), /--ink-3-px/, `${name}: not lost on the dark`);
+});
+
+test('language: saved wins, else the device language', () => {
+  assert.equal(languageOf('en', 'ja-JP'), 'en');
+  assert.equal(languageOf('ja', 'en-US'), 'ja');
+  assert.equal(languageOf(null, 'ja-JP'), 'ja');
+  assert.equal(languageOf(undefined, 'en-US'), 'en');
+  assert.equal(languageOf('fr', 'fr-FR'), 'en');
+  assert.equal(dayName('2026-12-25', '2026-12-24', 'ja'), '明日');
+  assert.equal(dayName('2026-12-25', '2026-12-24', 'en'), 'Tomorrow');
+  assert.equal(dayName('2026-12-27', '2026-12-24', 'en'), 'Dec 27 (Sun)');
+  assert.equal(reportLabel('2026-12-24T17:00:00+09:00', 'ja'), '12月24日17時');
+  assert.equal(reportLabel('2026-12-24T17:00:00+09:00', 'en'), 'Dec 24, 17:00');
+  assert.match(stringsOf('ja').sourceTempOm, /Open-Meteo/);
+  assert.match(stringsOf('en').sourceForecast('Dec 24, 17:00'), /Forecast: JMA Dec 24, 17:00/);
+});
+
+test('the temperature strip: 24 bars, past and future inks, falls dotted', () => {
+  const hours = Array.from({ length: 25 }, (_, h) => ({
+    temp: 5 + (h % 12), condition: h === 15 ? 'rain' : 'clear', label: '晴れ',
+  }));
+  const day = createDay(hours, { sunrise: 6.8, sunset: 16.5 });
+  const strip = temperatureStrip(day, 22);
+  assert.equal(strip.bars.length, 24);
+  assert.equal(strip.bars[0].ink, 2, '過ぎた時間は淡いインク');
+  assert.equal(strip.bars[23].ink, 1, 'これからの時間は濃いインク');
+  assert.equal(strip.bars[15].falls, true, '雨の時間は市松');
+  assert.equal(strip.bars[14].falls, false);
+  assert.ok(strip.bars.every(bar => bar.height >= 0));
+  assert.equal(strip.thumb.night, 1, '22時は月');
+  assert.equal(temperatureStrip(day, 12).thumb.night, 0, '昼は太陽');
+  const rises = stripRise([0, 14, 7]);
+  assert.equal(rises[0], 0);
+  assert.ok(Math.abs(rises[1] - 12.04) < 1e-9, '範囲14°で最大まで');
+  assert.ok(Math.abs(stripRise([10, 12])[1] - (2 / 14) * 12.04) < 1e-9, '狭い範囲でも14°分で割る');
 });
 
 test('the picture: any width, every cell an ink; the light of the hour; the same hour the same picture', () => {

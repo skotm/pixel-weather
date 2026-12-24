@@ -10,7 +10,8 @@
 //   区域と観測所の対応表  forecast/const/forecast_area.json
 //   アメダス観測所表      amedas/const/amedastable.json（代表座標・現在地の逆引き）
 
-import { conditionFromCode, conditionFromWord, jmaWeatherLabel } from './conditions.js';
+import { conditionFromCode, conditionFromWord, jmaWeatherLabel, weatherWordEn } from './conditions.js';
+import { fetchHourlyTemps } from './openmeteo.js';
 
 const BASE = 'https://www.jma.go.jp/bosai';
 export const FORECAST_TTL_MS = 60 * 60 * 1000;
@@ -188,6 +189,7 @@ export function normalizeTimeSeries(json, pops6h = []) {
     publishingOffice: json.publishingOffice ?? null,
     reportDatetime: json.reportDateTime ?? null,
     pointName: point?.pointNameJP ?? null,
+    pointNameEn: point?.pointNameEN ?? null,
     slots,
     endTemp,
   };
@@ -240,14 +242,24 @@ export function hourlyForDate(timeSeries, date) {
   return hours;
 }
 
-/** 絵に渡す1時間分: { temp, condition, intensity, label }。label は日本語の天気語。 */
-export function pictureHour(hourlyEntry, { toTemp = c => c } = {}) {
+/**
+ * 絵に渡す1時間分: { temp, condition, intensity, label }。
+ * 天気・label は気象庁の天気語（英語表示では英語の言葉）。
+ * tempC を渡すと気温だけ差し替える（Open-Meteo の時間別気温）。
+ * 天気が範囲外でも気温の実値がある場合は、label は範囲外のまま
+ * 気温だけ実値を出す（出典行とシートで役割分担を明示する）。
+ */
+export function pictureHour(hourlyEntry, { toTemp = c => c, lang = 'ja', tempC = undefined } = {}) {
   const { condition, intensity } = conditionFromWord(hourlyEntry.weather, hourlyEntry.windSpeed);
+  const temp = tempC === undefined ? hourlyEntry.temp : tempC;
+  const label = hourlyEntry.inRange
+    ? (lang === 'en' ? weatherWordEn(hourlyEntry.weather) : (hourlyEntry.weather ?? '—'))
+    : (lang === 'en' ? 'Outside forecast range' : '予報の範囲外');
   return {
-    temp: hourlyEntry.temp == null ? null : toTemp(hourlyEntry.temp),
+    temp: temp == null ? null : toTemp(temp),
     condition,
     intensity,
-    label: hourlyEntry.inRange ? (hourlyEntry.weather ?? '—') : '予報の範囲外',
+    label,
   };
 }
 
@@ -266,6 +278,8 @@ export function areaFromCityCode(hierarchy, cityCode) {
     office: officeCode,
     name: class10.name ?? null,
     sub: hierarchy.offices[officeCode].name ?? null,
+    enName: class10.enName ?? null,
+    subEn: hierarchy.offices[officeCode].enName ?? null,
   };
 }
 
@@ -289,7 +303,10 @@ export function searchAreas(hierarchy, query, limit = 12) {
     const office = hierarchy.offices?.[info.parent];
     if (!office) continue;
     if (info.name.includes(q) || office.name.includes(q) || stripSuffix(info.name) === q) {
-      push({ class10, office: info.parent, name: info.name, sub: office.name }, info.name);
+      push({
+        class10, office: info.parent, name: info.name, sub: office.name,
+        enName: info.enName ?? null, subEn: office.enName ?? null,
+      }, info.name);
     }
   }
   for (const [cityCode, info] of Object.entries(hierarchy.class20s ?? {})) {
@@ -328,7 +345,11 @@ export function nearestArea(forecastArea, amedasTable, hierarchy, lat, lon) {
   const class10 = hierarchy?.class10s?.[best.class10];
   const office = hierarchy?.offices?.[best.office];
   if (!class10 || !office) return null;
-  return { class10: best.class10, office: best.office, name: class10.name, sub: office.name, stationName: best.stationName };
+  return {
+    class10: best.class10, office: best.office, name: class10.name, sub: office.name,
+    enName: class10.enName ?? null, subEn: office.enName ?? null,
+    stationName: best.stationName,
+  };
 }
 
 /** 区域の代表座標と気温観測所候補（forecast_area.json + amedastable.json）。 */
@@ -399,11 +420,18 @@ export async function fetchPlaceForecast(place, { signal } = {}) {
     forecast = normalizeForecast(forecastJson, place.class10, pointStation.code) ?? forecast;
   }
   const point = pointStation ?? stations[0] ?? null;
+  // 気温だけ Open-Meteo（代表地点の時間別）。失敗しても予報全体は
+  // 失敗にせず、気温は気象庁の3時間値へフォールバックする。
+  let temps = null;
+  if (point) {
+    try { temps = await fetchHourlyTemps(point, { signal }); } catch { temps = null; }
+  }
   return {
     ...forecast,
     timeSeries,
     timeSeriesFailed,
     point: point ? { name: point.name, lat: point.lat, lon: point.lon } : null,
+    temps,
     fetchedAt: Date.now(),
   };
 }

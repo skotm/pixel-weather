@@ -155,11 +155,11 @@ test('天気語と天気コードの対応', () => {
 
 const hierarchy = {
   offices: {
-    130000: { name: '東京都', children: ['130010'] },
+    130000: { name: '東京都', enName: 'Tokyo', children: ['130010'] },
     270000: { name: '大阪府', children: ['270000'] },
   },
   class10s: {
-    130010: { name: '東京地方', parent: '130000', children: ['130011'] },
+    130010: { name: '東京地方', enName: 'Tokyo Region', parent: '130000', children: ['130011'] },
     270000: { name: '大阪府', parent: '270000', children: ['270001'] },
   },
   class15s: {
@@ -174,6 +174,8 @@ const hierarchy = {
 
 test('地点検索: 区域名・都道府県名・市区町村名から一次細分区域を引く', () => {
   assert.equal(searchAreas(hierarchy, '東京')[0].class10, '130010');
+  assert.equal(searchAreas(hierarchy, '東京')[0].enName, 'Tokyo Region', 'area.json の英語名を保持');
+  assert.equal(searchAreas(hierarchy, '東京')[0].subEn, 'Tokyo');
   assert.equal(searchAreas(hierarchy, '大阪')[0].class10, '270000');
   const byCity = searchAreas(hierarchy, '千代田');
   assert.equal(byCity[0].class10, '130010');
@@ -188,5 +190,6 @@ test('現在地: 最寄りの観測所の区域を返し、遠すぎれば null'
   const found = nearestArea(forecastArea, amedasTable, hierarchy, 35.7, 139.75);
   assert.equal(found.class10, '130010');
   assert.equal(found.name, '東京地方');
+  assert.equal(found.enName, 'Tokyo Region');
   assert.equal(nearestArea(forecastArea, amedasTable, hierarchy, 0, 0), null);
 });

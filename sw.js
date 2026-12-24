@@ -9,7 +9,7 @@
 // worker precaches the whole shell under the new name, takes over, and
 // the page reloads once (see index.html), so old JS never runs against
 // new HTML for more than that moment.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `pixel-weather-${VERSION}`;
 
 // Everything the shell needs, relative to this file so a subpath
@@ -34,7 +34,9 @@ const PRECACHE = [
   './assets/icons/apple-touch-icon.png',
   './src/app.js',
   './src/conditions.js',
+  './src/i18n.js',
   './src/jma.js',
+  './src/openmeteo.js',
   './src/settings.js',
   './src/sun.js',
   './src/units.js',

@@ -8,7 +8,7 @@
 //   { hourly, options }                     the day (scene.js createDay)
 //   { size: { cells, rows, up, cell, scale } }  its shape: `up` rows of more sky, and dark under it to `rows`
 //   { frame: { h, t, rainT, flash, bolt, invert, tint } } → { drawn: size, tint } when it's painted
-import { CW, K, LAND, X0, createDay, createScene, lightAt, paletteAt, screen, widen } from './scene.js';
+import { CW, K, LAND, STRIP, X0, createDay, createScene, lightAt, paletteAt, screen, temperatureStrip, widen } from './scene.js';
 import { createPrint, pack } from './print.js';
 
 let print = null, scene = null, day = null, size = null, front = null, frontAt = '';
@@ -59,7 +59,55 @@ function paint({ h, t, rainT, flash, bolt, invert }) {
     for (let i = 0; i < drawn; i++) px[i] = (front[i] ? b : a)[3 - idx[i]];
     for (let i = drawn; i < px.length; i++) px[i] = (front[i] ? b : a)[3];
   }
+  drawStrip(px, P, h, invert);
   print.show(size.scale);
+}
+
+// The temperature strip in the ground under the land (scene.js
+// temperatureStrip): bars an hour, and the sun or moon riding over the
+// hour on screen. Its base sits 38 cells above the foot, leaving room
+// under it for the axis labels and the source line (card.js).
+function drawStrip(px, P, h, invert) {
+  const { rows } = size;
+  const inks = P.mix.map(v => pack(v));
+  const ink = k => inks[invert ? 3 - k : k];
+  const put = (x, y, k) => {
+    if (x >= 0 && x < CW && y >= 0 && y < rows) px[y * CW + x] = ink(k);
+  };
+  const base = rows - 38;
+  const { bars, thumb } = temperatureStrip(day, h);
+  for (const bar of bars) {
+    for (let j = 0; j < bar.height; j++) {
+      for (let k = 0; k < STRIP.bar; k++) {
+        if (!bar.falls || ((j + k) & 1) === 0 || j === bar.height - 1) {
+          put(X0 + bar.x + k, base - j, bar.ink);
+        }
+      }
+    }
+  }
+  // The thumb: what is falling, else the sun by day and a crescent by night.
+  const cx = Math.round(X0 + thumb.x - 0.5), cy = base - 16;
+  const R = 4.6 * K;
+  if (thumb.condition === 'rain' || thumb.condition === 'storm') {
+    for (let y = -11; y <= 8; y++) {
+      const half = y < -2 ? Math.max(0, (y + 11) / 3) : Math.sqrt(Math.max(0, 36 - (y - 2) ** 2));
+      for (let x = -8; x <= 8; x++) if (Math.abs(x) <= half) put(cx + x, cy + y, 3);
+    }
+  } else if (thumb.condition === 'snow') {
+    for (let d = -8; d <= 8; d++) {
+      put(cx + d, cy, 3); put(cx, cy + d, 3);
+      put(cx + d, cy + d, 3); put(cx + d, cy - d, 3);
+    }
+  } else {
+    for (let y = -11; y <= 8; y++) {
+      for (let x = -9; x <= 9; x++) {
+        if (Math.hypot(x, y) > R + 1.4 * K) continue;
+        let k = Math.hypot(x, y) <= R ? 3 : 0;
+        if (k && thumb.night > 0.5 && Math.hypot(x - 2.6 * K, y + 1.8 * K) < R * 0.82) k = 0;
+        put(cx + x, cy + y, k);
+      }
+    }
+  }
 }
 
 self.onmessage = ({ data }) => {

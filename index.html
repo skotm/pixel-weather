@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ピクセル天気</title>
-<meta name="description" content="気象庁の予報を、小さなピクセルアートの風景で辿る天気アプリ。ドラッグで1日の中を移動できます。">
+<meta name="description" content="気象庁の予報を、小さなピクセルアートの風景で辿る天気アプリ。気温はOpen-Meteoの時間別予報。ドラッグで1日の中を移動できます。">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
 <link rel="manifest" href="./manifest.webmanifest">
 <meta name="theme-color" content="#101623">
@@ -21,20 +21,14 @@
 <body>
 <main class="weather">
   <section class="stage" aria-label="天気の絵">
-    <ol class="days" aria-label="日付"></ol>
     <div class="empty" hidden></div>
-  </section>
-  <footer class="bar">
-    <div class="bar-detail" id="detail"></div>
-    <div class="bar-source" id="source"></div>
-    <div class="bar-row">
-      <button type="button" class="bar-btn" id="places-btn"></button>
-      <button type="button" class="bar-btn" id="week-btn"></button>
-      <span class="grow"></span>
-      <button type="button" class="bar-btn" id="unit-btn" aria-pressed="false"></button>
-      <button type="button" class="bar-btn" id="refresh-btn"></button>
+    <div class="foot">
+      <p class="source-line" id="source"></p>
+      <button type="button" class="menu-btn" id="menu-btn" aria-haspopup="dialog">
+        <span class="menu-bars" aria-hidden="true"></span>
+      </button>
     </div>
-  </footer>
+  </section>
 </main>
 <script type="module" src="./src/app.js"></script>
 <script>
