@@ -1,0 +1,1 @@
+{"description":"ピクセル天気: 気象庁の予報を小さなピクセルアートの風景で辿る天気アプリ。ビルド不要の静的Webアプリで、package.jsonはテスト用。","license":"SEE LICENSE IN README.md","name":"pixel-weather","private":true,"scripts":{"serve":"python3 -m http.server 8000","test":"node --test"},"type":"module","version":"0.1.0"}

@@ -1,0 +1,142 @@
+/* pixel-weather (ピクセル天気) — GPL-3.0 (see LICENSE).
+   Derived from atmos-weather-app (https://github.com/samsaraserenade/atmos-weather-app),
+   modified for this app: the scene, and plain lines under it. No cards:
+   rows, hairlines, a few sizes of type. The scene is its own colours;
+   the words and days follow its inks (--ink-*-px, --sky-px from the card). */
+:root {
+  --ink: #f4f1e8;
+  --ink-2: rgba(244, 241, 232, .78);
+  --ink-3: rgba(244, 241, 232, .55);
+  --ink-4: rgba(244, 241, 232, .34);
+  --line: rgba(244, 241, 232, .16);
+  --fill-2: rgba(244, 241, 232, .12);
+  --ground: #101623;
+  --surface: #1a2233;
+  --bad: #ff9d8a;
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--ground); overflow: hidden; }
+button, input, select { font: inherit; color: inherit; }
+svg { display: block; flex-shrink: 0; }
+[hidden] { display: none !important; }
+.grow { flex: 1; }
+
+.weather { height: 100dvh; display: flex; flex-direction: column; }
+
+/* ── The picture (src/print) fills the window; under it, in its darkest ink, the days ── */
+.stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--ink-0-px, var(--ground)); color: var(--ink-3-px, var(--ink)); }
+body.no-forecast .stage > * { visibility: hidden; }
+.picture { position: absolute; top: 0; pointer-events: none; }
+.card { position: absolute; inset: 0; outline: none; cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none; }
+.card:active { cursor: grabbing; }
+.card-words { position: absolute; left: calc(var(--cell) * 11); top: calc(var(--cell) * 8); max-width: calc(100% - var(--cell) * 80); }
+.card-temp { position: absolute; right: calc(var(--cell) * 11); top: calc(var(--cell) * 8); font-size: max(28px, calc(var(--cell) * 23)); font-weight: 700; line-height: 1; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.card-words, .card-temp { pointer-events: none; text-shadow: 0 0 .18em var(--sky-px), 0 0 .18em var(--sky-px), 0 0 .18em var(--sky-px); }
+.card-temp { text-shadow: 0 0 .06em var(--sky-px), 0 0 .06em var(--sky-px); }
+.card-line { font-size: max(15px, calc(var(--cell) * 11.2)); font-weight: 600; line-height: 1.2; letter-spacing: -.012em; overflow-wrap: anywhere; }
+.card-hour { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.card-sky { margin-top: var(--cell); font-size: max(13px, calc(var(--cell) * 8)); line-height: 1.4; }
+
+.days {
+  position: absolute; z-index: 1; inset: var(--card-foot) calc(var(--cell) * 6) auto; height: min(100% - var(--card-foot), 240px); margin: 0; padding: 0; list-style: none; container-type: size; pointer-events: none;
+  display: flex; justify-content: space-between; align-items: center; font-size: clamp(11px, calc(var(--cell) * 4.9), 17px); font-variant-numeric: tabular-nums;
+}
+/* The day shown at full strength, the others back a little. */
+.day { pointer-events: auto; width: calc(var(--cell) * 19); display: grid; justify-items: center; gap: 3px; padding: 4px 0; border: 0; background: none; line-height: 1.25; cursor: pointer; opacity: .62; transition: opacity .15s; color: inherit; }
+.day:hover { opacity: .85; }
+.day.on { opacity: 1; }
+.day:focus-visible { outline: none; opacity: 1; }
+.day.on .d-name { color: inherit; font-weight: 700; }
+.d-name, .d-low { color: var(--ink-2-px, var(--ink-2)); }
+.d-high { font-weight: 700; }
+/* 絵で辿れない日（週間予報のみ）は少し引く */
+.day.later { opacity: .45; }
+.day.later.on { opacity: .8; }
+/* No room for all of it: the lows go first. */
+@container (max-height: 104px) { .d-low { display: none; } }
+@container (max-height: 78px) { .day .px { display: none; } }
+
+/* The pixel icons (src/ui/pixel-icons.js): a whole number of the screen's pixels a pixel of theirs. */
+.px { width: var(--px-icon, 24px); height: var(--px-icon, 24px); }
+
+/* ── 下の情報帯: スロットの明示、出典、操作 ── */
+.bar {
+  background: var(--ink-0-px, var(--ground)); color: var(--ink-3-px, var(--ink));
+  padding: 8px 14px calc(8px + env(safe-area-inset-bottom));
+  border-top: 1px solid rgba(244, 241, 232, .08);
+}
+.bar-detail { font-size: 13px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.bar-detail strong { font-size: 15px; }
+.bar-source { font-size: 11px; opacity: .72; line-height: 1.45; margin-top: 2px; }
+.bar-row { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.bar-btn {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 36px; padding: 6px 10px;
+  border: 0; border-radius: 9px; background: transparent; cursor: pointer; font-size: 13px; color: inherit;
+}
+.bar-btn:hover, .bar-btn:focus-visible { background: var(--fill-2); outline: none; }
+.bar-btn[aria-pressed="true"] { background: var(--fill-2); font-weight: 700; }
+
+.empty { position: absolute; inset: 0; z-index: 2; font-size: 14px; color: var(--ink-2); background: var(--ground); }
+.empty:not([hidden]) { display: grid; place-items: center; padding: 24px; text-align: center; }
+.link { border: 0; background: none; padding: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* ── 地点と週間のシート ── */
+.sheet {
+  position: fixed; z-index: 10; left: 50%; bottom: 0; transform: translateX(-50%);
+  width: min(520px, 100vw); max-height: min(78dvh, 640px); overflow: hidden;
+  display: flex; flex-direction: column; border-radius: 16px 16px 0 0;
+  background: var(--surface); color: var(--ink);
+  box-shadow: 0 -12px 40px rgba(0, 0, 0, .45);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.sheet-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 8px; }
+.sheet-title { font-size: 16px; font-weight: 700; margin: 0; }
+.sheet-close { margin-left: auto; }
+.icon { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 8px; background: transparent; cursor: pointer; color: inherit; }
+.icon:hover { background: var(--fill-2); }
+.sheet-body { overflow-y: auto; padding: 0 16px 16px; }
+.sheet-note { font-size: 12px; color: var(--ink-3); line-height: 1.6; margin: 10px 0 0; }
+.sheet-note a { color: var(--ink-2); }
+
+.find { width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--fill-2); font-size: 15px; outline: none; color: var(--ink); }
+.find::placeholder { color: var(--ink-4); }
+.place-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.place-row { display: flex; align-items: center; gap: 8px; padding: 10px 8px; border-radius: 9px; cursor: pointer; outline: none; min-height: 44px; }
+.place-row:hover, .place-row:focus-visible, .place-row.on { background: var(--fill-2); }
+.p-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.p-name { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-sub { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-remove { opacity: .55; width: 32px; height: 32px; }
+.place-note { padding: 10px 8px; font-size: 13px; color: var(--ink-3); margin: 0; list-style: none; }
+.here-row { width: 100%; text-align: left; border: 0; background: none; color: inherit; font: inherit; }
+
+.week-list { list-style: none; margin: 4px 0 0; padding: 0; }
+.week-row {
+  display: grid; grid-template-columns: 78px 28px 1fr auto; align-items: center; gap: 4px 10px;
+  padding: 9px 2px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums;
+}
+.week-row:last-child { border-bottom: 0; }
+.w-date { font-weight: 700; font-size: 15px; white-space: nowrap; }
+.w-weekday { font-weight: 400; color: var(--ink-3); font-size: 12px; }
+.w-weather { font-size: 14px; }
+.w-temps { font-size: 15px; color: var(--ink-2); }
+.w-temps strong { color: var(--ink); font-size: 17px; }
+.w-pop, .w-rel, .w-note { grid-column: 3 / -1; font-size: 12px; color: var(--ink-3); }
+.w-note { color: var(--ink-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  .day { transition: none; }
+}
+
+/* 横画面の低い画面では情報帯を詰めて、絵に高さを返す */
+@media (orientation: landscape) and (max-height: 500px) {
+  .bar { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 16px; padding-top: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+  .bar-detail { font-size: 12.5px; }
+  .bar-detail strong { font-size: 13.5px; }
+  .bar-source { font-size: 10.5px; }
+  .bar-row { grid-row: 1 / span 2; grid-column: 2; margin-top: 0; }
+  .bar-btn { min-height: 32px; padding: 4px 8px; }
+}

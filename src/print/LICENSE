@@ -1,0 +1,19 @@
+The picture in this folder is "Pixel weather"
+from chatcn (https://chatcn.dev/docs/components/pixel-weather), designed and built
+by Aaditya Chowdhury (https://x.com/AadiChowdhury7), in the form changed to fill
+a window of any shape for atmos-weather-app
+(https://github.com/samsaraserenade/atmos-weather-app).
+
+© 2026 Aaditya Chowdhury. Used under the chatcn License
+(https://chatcn.dev/docs/license). It is free to use and change inside an app,
+including a commercial one, and to ship inside an end product whose source is
+public. It is not open source, it is not under this repository's GPL, and it is
+not to be passed on as a component of its own: do not redistribute or sell it as
+a component library, UI kit, template, theme, block collection, icon set or
+design system, do not publish it to a public registry, package manager or
+marketplace except as part of an end product, do not build a product that
+competes with chatcn using it, and do not present it as your own work or remove
+this license notice.
+
+You may combine this picture with the GPL code in the rest of this repository
+and pass pixel-weather on as a whole, as atmos-weather-app does with Weather.
