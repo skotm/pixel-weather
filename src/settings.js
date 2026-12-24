@@ -38,6 +38,30 @@ export function placesOf(state) {
   return out;
 }
 
+/**
+ * 表示用の地名。「南部」「東部」のような汎用名は全国に複数あるので
+ * 都道府県名を付ける（宮城県 東部）。区域名自体に都道府県名が入って
+ * いれば重ねない（東京地方、大阪府）。英語も同じ（Miyagi (Eastern
+ * Region)、Tokyo Region）。英語名が無ければ日本語の組み立てへ落とす。
+ */
+export function placeLabel(place, lang = 'ja') {
+  if (!place) return '';
+  if (lang === 'en' && place.enName) {
+    const sub = place.subEn ?? '';
+    if (!sub || place.enName.includes(sub)) return place.enName;
+    return `${sub} (${place.enName})`;
+  }
+  const name = place.name ?? '';
+  const sub = place.sub ?? '';
+  const stem = sub.replace(/(都|道|府|県)$/, '');
+  if (!sub || (stem && name.includes(stem))) return name;
+  return `${sub} ${name}`;
+}
+
+/** 英語名や都道府県名が欠けた保存地点があるか（旧バージョンの保存分）。 */
+export const placesNeedEnrichment = places =>
+  (places ?? []).some(place => !place.enName || !place.subEn || !place.sub);
+
 /** The place the app shows: the one chosen if it's still there, else the first, else Tokyo. */
 export function shownPlace(state) {
   const places = placesOf(state);

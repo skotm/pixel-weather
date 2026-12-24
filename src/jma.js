@@ -269,17 +269,22 @@ export function pictureHour(hourlyEntry, { toTemp = c => c, lang = 'ja', tempC =
 export function areaFromCityCode(hierarchy, cityCode) {
   const class20 = hierarchy?.class20s?.[cityCode];
   const class15 = class20 && hierarchy?.class15s?.[class20.parent];
-  const class10Code = class15?.parent;
-  const class10 = class10Code && hierarchy?.class10s?.[class10Code];
+  return placeFromHierarchy(hierarchy, class15?.parent);
+}
+
+/** class10コード → 地点（area.json 階層）。保存地点の名前補完にも使う。 */
+export function placeFromHierarchy(hierarchy, class10Code) {
+  const class10 = hierarchy?.class10s?.[class10Code];
   const officeCode = class10?.parent;
-  if (!officeCode || !hierarchy?.offices?.[officeCode]) return null;
+  const office = officeCode && hierarchy?.offices?.[officeCode];
+  if (!class10 || !office) return null;
   return {
-    class10: class10Code,
+    class10: String(class10Code),
     office: officeCode,
     name: class10.name ?? null,
-    sub: hierarchy.offices[officeCode].name ?? null,
+    sub: office.name ?? null,
     enName: class10.enName ?? null,
-    subEn: hierarchy.offices[officeCode].enName ?? null,
+    subEn: office.enName ?? null,
   };
 }
 
@@ -303,10 +308,7 @@ export function searchAreas(hierarchy, query, limit = 12) {
     const office = hierarchy.offices?.[info.parent];
     if (!office) continue;
     if (info.name.includes(q) || office.name.includes(q) || stripSuffix(info.name) === q) {
-      push({
-        class10, office: info.parent, name: info.name, sub: office.name,
-        enName: info.enName ?? null, subEn: office.enName ?? null,
-      }, info.name);
+      push(placeFromHierarchy(hierarchy, class10), info.name);
     }
   }
   for (const [cityCode, info] of Object.entries(hierarchy.class20s ?? {})) {
@@ -342,14 +344,9 @@ export function nearestArea(forecastArea, amedasTable, hierarchy, lat, lon) {
     if (d < bestDist) { bestDist = d; best = { ...target, stationName: station.kjName ?? null, lat: sLat, lon: sLon }; }
   }
   if (!best || bestDist > 2.25) return null;
-  const class10 = hierarchy?.class10s?.[best.class10];
-  const office = hierarchy?.offices?.[best.office];
-  if (!class10 || !office) return null;
-  return {
-    class10: best.class10, office: best.office, name: class10.name, sub: office.name,
-    enName: class10.enName ?? null, subEn: office.enName ?? null,
-    stationName: best.stationName,
-  };
+  const place = placeFromHierarchy(hierarchy, best.class10);
+  if (!place) return null;
+  return { ...place, stationName: best.stationName };
 }
 
 /** 区域の代表座標と気温観測所候補（forecast_area.json + amedastable.json）。 */

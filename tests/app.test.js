@@ -3,7 +3,7 @@
 // tests, modified for this app.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PLACES_MAX, placesOf, shownPlace } from '../src/settings.js';
+import { PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace } from '../src/settings.js';
 import { dayNameJa, nowJst, temperature, unitsOf, weekdayJa } from '../src/units.js';
 import { sunTimes } from '../src/sun.js';
 import { weekHtml } from '../src/ui/rows.js';
@@ -23,6 +23,23 @@ test('places: checked, none twice, at most twelve; shown falls back to Tokyo', (
   assert.deepEqual(shownPlace({ places: [tokyo, osaka], shown: '270000' }), osaka);
   assert.deepEqual(shownPlace({ places: [osaka], shown: 'gone' }), osaka);
   assert.deepEqual(shownPlace({}), tokyo);
+});
+
+test('place label: generic region names carry their prefecture, in both languages', () => {
+  // 「東部」のような汎用名は全国に複数あるので都道府県名を付ける
+  const generic = { class10: '040010', office: '040000', name: '東部', sub: '宮城県', enName: 'Eastern Region', subEn: 'Miyagi' };
+  assert.equal(placeLabel(generic, 'ja'), '宮城県 東部');
+  assert.equal(placeLabel(generic, 'en'), 'Miyagi (Eastern Region)');
+  // 区域名に都道府県名が入っていれば重ねない
+  assert.equal(placeLabel(tokyo, 'ja'), '東京地方');
+  assert.equal(placeLabel(tokyo, 'en'), 'Tokyo Region');
+  assert.equal(placeLabel(osaka, 'ja'), '大阪府');
+  // 旧保存分（英語名なし）は日本語の組み立てへ落とし、補完対象になる
+  const legacy = { class10: '040010', office: '040000', name: '東部', sub: '宮城県' };
+  assert.equal(placeLabel(legacy, 'en'), '宮城県 東部');
+  assert.equal(placesNeedEnrichment([legacy]), true);
+  assert.equal(placesNeedEnrichment([generic, tokyo]), false);
+  assert.equal(placesNeedEnrichment([]), false);
 });
 
 test('units and Japan time', () => {

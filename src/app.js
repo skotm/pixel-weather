@@ -11,11 +11,11 @@
 // settings live in the sheet behind ≡. Places are 一次細分区域 (class10).
 import {
   FORECAST_TTL_MS, coveredDates, fetchPlaceForecast, hourlyForDate,
-  loadAmedasTable, loadForecastArea, loadHierarchy, nearestArea, pictureHour, searchAreas,
+  loadAmedasTable, loadForecastArea, loadHierarchy, nearestArea, pictureHour, placeFromHierarchy, searchAreas,
 } from './jma.js';
 import { pictureTemps } from './openmeteo.js';
 import { dayName, languageOf, reportLabel, stringsOf, windDirectionEn } from './i18n.js';
-import { PLACES_MAX, placesOf, shownPlace } from './settings.js';
+import { PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace } from './settings.js';
 import { nowJst, toTemperature, unitsOf } from './units.js';
 import { sunTimes } from './sun.js';
 import { mountCard } from './print/card.js';
@@ -58,8 +58,8 @@ function save() {
 }
 
 const place = () => shownPlace(saved);
-const placeName = p => (lang === 'en' ? (p.enName || p.name) : p.name);
-const placeSub = p => (lang === 'en' ? (p.subEn || p.sub) : p.sub);
+// 「南部」のような汎用名でもどこの区域か分かるよう、都道府県名込みで出す。
+const placeName = p => placeLabel(p, lang);
 const covered = () => new Set(coveredDates(data?.timeSeries));
 
 function cachedFor(class10) {
@@ -263,7 +263,7 @@ function detailHtml(moment) {
 function fillMenu(el) {
   const shown = place();
   const strings = t();
-  $('.sheet-title', el).textContent = [placeSub(shown), placeName(shown)].filter(Boolean).join(lang === 'en' ? ' · ' : ' ');
+  $('.sheet-title', el).textContent = placeName(shown);
   const moment = data ? shownMoment() : null;
   const tempStation = lang === 'en'
     ? (data?.timeSeries?.pointNameEn ?? data?.tempStationName ?? 'the representative point')
@@ -349,7 +349,7 @@ async function openPlaces() {
     <li class="place-row${p.class10 === shown.class10 && !result ? ' on' : ''}" tabindex="0"
         data-class10="${esc(p.class10)}" ${result ? 'data-result="1"' : ''}>
       <span class="p-text"><span class="p-name">${esc(placeName(p))}</span>
-      <span class="p-sub">${esc([placeSub(p), matched && matched !== p.name ? matched : ''].filter(Boolean).join(' · '))}</span></span>
+      <span class="p-sub">${esc(matched && matched !== p.name ? matched : '')}</span></span>
       ${removable ? `<button type="button" class="icon p-remove" title="${esc(strings.remove)}" data-remove="${esc(p.class10)}">${ICONS.close}</button>` : ''}
     </li>`;
   const show = () => {
@@ -368,12 +368,16 @@ async function openPlaces() {
   };
   const choose = async p => {
     const places = placesOf(saved);
-    if (!places.some(one => one.class10 === p.class10)) {
+    const fresh = {
+      class10: p.class10, office: p.office, name: p.name, sub: p.sub,
+      enName: p.enName ?? '', subEn: p.subEn ?? '',
+    };
+    const at = places.findIndex(one => one.class10 === p.class10);
+    if (at < 0) {
       if (places.length >= PLACES_MAX) { note = strings.placesFull(PLACES_MAX); show(); return; }
-      places.push({
-        class10: p.class10, office: p.office, name: p.name, sub: p.sub,
-        enName: p.enName ?? '', subEn: p.subEn ?? '',
-      });
+      places.push(fresh);
+    } else {
+      places[at] = { ...places[at], ...fresh }; // 旧保存分の英語名などもここで補う
     }
     saved = { ...saved, places, shown: p.class10 };
     save();
@@ -463,5 +467,23 @@ document.addEventListener('visibilitychange', () => {
   else render();
 });
 
+// 旧バージョンで保存された地点には英語名が無いことがある。area.json から
+// 引き直して補い、再登録なしで英語表示と都道府県名表示が効くようにする。
+async function enrichSavedPlaces() {
+  const places = placesOf(saved);
+  if (!placesNeedEnrichment(places)) return;
+  try {
+    const hierarchy = await loadHierarchy();
+    const filled = places.map(p => {
+      const fresh = placeFromHierarchy(hierarchy, p.class10);
+      return fresh ? { ...p, ...fresh } : p;
+    });
+    saved = { ...saved, places: filled };
+    save();
+    render();
+  } catch { /* 補えなくても日本語表示は続く */ }
+}
+
 render();
 void load();
+void enrichSavedPlaces();

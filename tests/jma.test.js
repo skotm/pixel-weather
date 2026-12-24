@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   coveredDates, forecastFetchOfficeCode, hourlyForDate, nearestArea,
-  normalizeForecast, normalizeTimeSeries, pictureHour, searchAreas,
+  normalizeForecast, normalizeTimeSeries, pictureHour, placeFromHierarchy, searchAreas,
 } from '../src/jma.js';
 import { conditionFromCode, conditionFromWord } from '../src/conditions.js';
 
@@ -156,11 +156,13 @@ test('天気語と天気コードの対応', () => {
 const hierarchy = {
   offices: {
     130000: { name: '東京都', enName: 'Tokyo', children: ['130010'] },
-    270000: { name: '大阪府', children: ['270000'] },
+    270000: { name: '大阪府', enName: 'Osaka', children: ['270000'] },
+    '040000': { name: '宮城県', enName: 'Miyagi', children: ['040010'] },
   },
   class10s: {
     130010: { name: '東京地方', enName: 'Tokyo Region', parent: '130000', children: ['130011'] },
-    270000: { name: '大阪府', parent: '270000', children: ['270001'] },
+    270000: { name: '大阪府', enName: 'Osaka Prefecture', parent: '270000', children: ['270001'] },
+    '040010': { name: '東部', enName: 'Eastern Region', parent: '040000', children: [] },
   },
   class15s: {
     130011: { name: '区部', parent: '130010', children: ['131010'] },
@@ -192,4 +194,19 @@ test('現在地: 最寄りの観測所の区域を返し、遠すぎれば null'
   assert.equal(found.name, '東京地方');
   assert.equal(found.enName, 'Tokyo Region');
   assert.equal(nearestArea(forecastArea, amedasTable, hierarchy, 0, 0), null);
+});
+
+test('保存地点の補完: class10コードから都道府県名と英語名を引き直せる', () => {
+  const filled = placeFromHierarchy(hierarchy, '040010');
+  assert.deepEqual(filled, {
+    class10: '040010', office: '040000', name: '東部', sub: '宮城県',
+    enName: 'Eastern Region', subEn: 'Miyagi',
+  });
+  assert.equal(placeFromHierarchy(hierarchy, '999999'), null);
+  assert.equal(placeFromHierarchy(null, '040010'), null);
+  // 検索経由でも汎用名に都道府県名と英語名が付いてくる
+  const found = searchAreas(hierarchy, '宮城')[0];
+  assert.equal(found.class10, '040010');
+  assert.equal(found.sub, '宮城県');
+  assert.equal(found.enName, 'Eastern Region');
 });
