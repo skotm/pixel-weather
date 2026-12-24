@@ -6,6 +6,13 @@
 <title>ピクセル天気</title>
 <meta name="description" content="気象庁の予報を、小さなピクセルアートの風景で辿る天気アプリ。ドラッグで1日の中を移動できます。">
 <link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="manifest" href="./manifest.webmanifest">
+<meta name="theme-color" content="#101623">
+<link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ピクセル天気">
 <link rel="preload" href="./assets/fonts/pixelmplus12-regular-base.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./assets/fonts/pixelmplus12-bold-base.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./assets/fonts.css">
@@ -30,5 +37,19 @@
   </footer>
 </main>
 <script type="module" src="./src/app.js"></script>
+<script>
+  // Offline shell (sw.js). Registration failing — an old browser, a
+  // plain-http page — just leaves the app as it was. When an updated
+  // worker takes over a page that already had one, reload once so the
+  // new shell runs as a set instead of mixing with the old.
+  if ('serviceWorker' in navigator) {
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloading = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !reloading) { reloading = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
+</script>
 </body>
 </html>
