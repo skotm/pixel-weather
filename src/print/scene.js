@@ -58,19 +58,70 @@ const hash = (x, y) => {
   h = Math.imul(h ^ (h >>> 13), 1274126177)
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296
 }
+// Written out flat (the same arithmetic as smooth/lerp above): this runs
+// millions of times a frame while the picture is dragged.
 const noise = (x, y) => {
   const xi = Math.floor(x)
   const yi = Math.floor(y)
-  const u = smooth(0, 1, x - xi)
-  const v = smooth(0, 1, y - yi)
-  return lerp(
-    lerp(hash(xi, yi), hash(xi + 1, yi), u),
-    lerp(hash(xi, yi + 1), hash(xi + 1, yi + 1), u),
-    v,
-)
+  const fx = x - xi
+  const fy = y - yi
+  const tu = fx < 0 ? 0 : fx > 1 ? 1 : fx
+  const tv = fy < 0 ? 0 : fy > 1 ? 1 : fy
+  const u = tu * tu * (3 - 2 * tu)
+  const v = tv * tv * (3 - 2 * tv)
+  const a = hash(xi, yi)
+  const b = hash(xi + 1, yi)
+  const c = hash(xi, yi + 1)
+  const d = hash(xi + 1, yi + 1)
+  const ab = a + (b - a) * u
+  const cd = c + (d - c) * u
+  return ab + (cd - ab) * v
 }
 const fbm = (x, y) =>
   noise(x, y) * 0.55 + noise(x * 2.1, y * 2.1) * 0.3 + noise(x * 4.3, y * 4.3) * 0.15
+
+// fbm over a whole rectangle of the picture (the storm bank, the fog, the
+// mist): neighbouring cells share the same lattice corners, so the hashes
+// are laid out once in grids and read back. Same hashes, same sums, so
+// the same picture; only the repeated hashing goes.
+function fbmField(x0, x1, y0, y1) {
+  const octaves = [1, 2.1, 4.3].map((scale) => {
+    const xi0 = Math.floor(x0 * scale)
+    const xi1 = Math.floor(x1 * scale) + 1
+    const yi0 = Math.floor(y0 * scale)
+    const yi1 = Math.floor(y1 * scale) + 1
+    const w = xi1 - xi0 + 1
+    const grid = new Float64Array(w * (yi1 - yi0 + 1))
+    for (let yi = yi0; yi <= yi1; yi++)
+      for (let xi = xi0; xi <= xi1; xi++) grid[(yi - yi0) * w + xi - xi0] = hash(xi, yi)
+    return { scale, xi0, yi0, w, grid }
+  })
+  const sample = (o, x, y) => {
+    const X = x * o.scale
+    const Y = y * o.scale
+    const xi = Math.floor(X)
+    const yi = Math.floor(Y)
+    const fx = X - xi
+    const fy = Y - yi
+    const tu = fx < 0 ? 0 : fx > 1 ? 1 : fx
+    const tv = fy < 0 ? 0 : fy > 1 ? 1 : fy
+    const u = tu * tu * (3 - 2 * tu)
+    const v = tv * tv * (3 - 2 * tv)
+    const j = (yi - o.yi0) * o.w + xi - o.xi0
+    const g = o.grid
+    const a = g[j]
+    const b = g[j + 1]
+    const c = g[j + o.w]
+    const d = g[j + o.w + 1]
+    const ab = a + (b - a) * u
+    const cd = c + (d - c) * u
+    return ab + (cd - ab) * v
+  }
+  return (x, y) =>
+    sample(octaves[0], x, y) * 0.55 +
+    sample(octaves[1], x, y) * 0.3 +
+    sample(octaves[2], x, y) * 0.15
+}
 
 /** A smooth line through points given as a flat list: x, y, x, y. */
 const ridge = (p) => (x) => {
@@ -877,10 +928,63 @@ const SMOKE = 12
 
 let shared= null
 
+// What never changes with the hour, worked out once for a size instead of
+// every frame: each cell's place in units, the milky band's strength, and
+// where the mist lies. The values are the very ones the frame used to
+// compute inline, so the picture is unchanged; only the work moves.
+function buildStatic(land) {
+  const { mat } = land
+  const uxOf = new Float64Array(CW)
+  const uyOf = new Float64Array(SH)
+  for (let x = 0; x < CW; x++) uxOf[x] = across(x)
+  for (let y = 0; y < SH; y++) uyOf[y] = down(y)
+  const bandPre = new Float64Array(CW * WATER)
+  for (let y = 0; y < WATER; y++) {
+    const uy = uyOf[y]
+    for (let x = 0; x < CW; x++) {
+      const i = y * CW + x
+      if (mat[i] !== M.SKY) continue
+      const ux = uxOf[x]
+      const band = Math.exp(-(((ux * 0.62 + uy * 1.1 - 78) / 13) ** 2))
+      bandPre[i] = band * (fbm(ux / 7, uy / 5) - 0.28) * 1.15
+    }
+  }
+  const mistBase = new Float64Array(CW * SH)
+  for (let y = 52 * K + UP; y < WATER; y++) {
+    const uy = uyOf[y]
+    const shore = Math.exp(-(((uy - 67) / 3.2) ** 2)) * 0.85
+    for (let x = 0; x < CW; x++) {
+      const i = y * CW + x
+      if (mat[i] > M.TREE) continue
+      const ux = uxOf[x]
+      const above = Math.exp(-(((uy - 60 - Math.sin(ux / 17) * 1.5) / 2) ** 2)) * 0.5
+      mistBase[i] = shore + above * smooth(90, 40, ux)
+    }
+  }
+  return { uxOf, uyOf, bandPre, mistBase }
+}
+
+// The moon's glow round a cell: the moon moves a whole cell at a time and
+// the cells sit on a quarter-unit grid, so the same few distances come
+// round all night. Cached by distance, the same exp as before.
+const moonGlow = new Map()
+function moonGlowAt(dx, dy) {
+  const key = Math.abs(Math.round(dx * 4)) * 4096 + Math.abs(Math.round(dy * 4))
+  let glow = moonGlow.get(key)
+  if (glow === undefined) {
+    glow = Math.exp(-(Math.hypot(dx, dy) - 7.45) / 8)
+    moonGlow.set(key, glow)
+  }
+  return glow
+}
+
 export function createScene() {
   // The land is the same on every card, so a page full of them builds it once.
-  shared ??= { land: buildLand(), bank: buildBank() }
-  const { land, bank } = shared
+  if (!shared) {
+    const land = buildLand()
+    shared = { land, bank: buildBank(), ...buildStatic(land) }
+  }
+  const { land, bank, uxOf, uyOf, bandPre, mistBase } = shared
   const { mat, base, turn } = land
   const tone = new Float32Array(CW * SH)
   const still = new Float32Array(CW * SH)
@@ -892,6 +996,9 @@ export function createScene() {
     t: 0,
   }
   const idx = new Uint8Array(CW * SH)
+  // The storm bank's bottoms, refilled each frame rather than reallocated.
+  const stormLayers = [0, 1, 2].map(() => ({ bottom: new Float64Array(CW), dark: 0, drift: 0, roll: null }))
+  const stormCoverBuf = new Float64Array(CW)
   const r = random(77)
   const wide = CW / (UNITS * K), tall = SH / LAND
   const stars = Array.from({ length: Math.round(190 * wide * (52 * K + UP) / (52 * K)) }, () => ({
@@ -958,35 +1065,97 @@ export function createScene() {
       // The sky and the land only change with the hour. While the card rests, they are kept.
       if (same) tone.set(still)
       else {
+        // The storm bank's three bottoms, by column, before anything is
+        // drawn: once the storm is a third in, a layer lands whole, so a
+        // sky cell under it is painted by the bank alone and whatever was
+        // there before (sky, sun, fair cloud, the layer above) never
+        // shows. Those cells are skipped below, not drawn and covered.
+        let stormPlan = null
+        let stormCover = null
+        if (sto > 0.01) {
+          stormPlan = stormLayers
+          for (let k = 0; k < 3; k++) {
+            const bot0 = lerp(-18 - k * 4, k === 0 ? 45 : k === 1 ? 32 : 18, sto)
+            const dark = k === 0 ? 1 : k === 1 ? 0.62 : 0.22
+            const w = k === 0 ? 7.2 : k === 1 ? 10.5 : 14
+            const drift = (day.from + h) * (3 + k * 3)
+            const bottom = stormLayers[k].bottom
+            for (let x = 0; x < CW; x++) {
+              const ux = uxOf[x]
+              const q = (ux + drift) / w + k * 1.7
+              const belly =
+                Math.sqrt(Math.abs(Math.sin(q + Math.sin(q * 0.37) * 1.2))) * (3 + k * 1.2)
+              const rag =
+                (noise((ux + drift) / 20, 2 + k) - 0.5) * 12 +
+                (noise((ux + drift) / 1.8, 8 + k) - 0.5) * 1.6
+              bottom[x] = bot0 + belly + rag
+            }
+            stormLayers[k].dark = dark
+            stormLayers[k].drift = drift
+            stormLayers[k].roll = fbmField(
+              (uxOf[0] + drift) / 10,
+              (uxOf[CW - 1] + drift) / 10,
+              uyOf[0] / 4 + k * 5,
+              uyOf[WATER - 1] / 4 + k * 5,
+            )
+          }
+          if (sto >= 0.3) {
+            // The deepest any layer reaches in a column: under it, the
+            // bank has the last word.
+            stormCover = stormCoverBuf
+            for (let x = 0; x < CW; x++)
+              stormCover[x] = Math.max(
+                stormPlan[0].bottom[x],
+                stormPlan[1].bottom[x],
+                stormPlan[2].bottom[x],
+              )
+          }
+        }
+        const covered = (x, y) => stormCover !== null && y < stormCover[x] * K + UP
+        const murkDrift = (day.from + h) * 5
+        const murkField =
+          murk > 0
+            ? fbmField(
+                (uxOf[0] + murkDrift) / 16,
+                (uxOf[CW - 1] + murkDrift) / 16,
+                uyOf[0] / 5,
+                uyOf[WATER - 1] / 5,
+              )
+            : null
         for (let y = 0; y < WATER; y++) {
-          const uy = down(y)
+          const uy = uyOf[y]
           const v = clamp((uy - 21) / 45, 0, 1)
           const sky = lerp(top, horizon, v ** (curve * 0.82))
+          const bandFade = 1 - v * 0.6
+          // The sun's ring fades in from uy -10 down; above that it adds
+          // exactly nothing, disc included (the sun never stands so high).
+          const sunHere = sun.up && skyOn > 0 && uy > -10
+          const sunFade = smooth(4, 26, uy + 14)
           for (let x = 0; x < CW; x++) {
-            const ux = across(x)
+            const ux = uxOf[x]
             const i = y * CW + x
             const m = mat[i]
+            if (m === M.SKY && covered(x, y)) continue
             const b = base[i]
             const n = turn[i]
             let o = sky
             // Light round the sun, in wide soft rings.
-            if (m <= M.FAR && sun.up && skyOn > 0) {
+            if (m <= M.FAR && sunHere) {
               const d = Math.hypot(ux - sun.x, uy - sun.y)
               if (d < sunR) o = lerp(o, 3.2, smooth(0, 0.6, skyOn))
               else {
                 const ring = Math.exp(-(d - sunR) / halo) * glow * skyOn * clamp(2.22 - o, 0, 1)
-                o += ring * smooth(4, 26, uy + 14)
+                o += ring * sunFade
               }
             }
             if (m === M.SKY) {
               if (night > 0.02) {
-                // The milky band, then the moon.
-                const band = Math.exp(-(((ux * 0.62 + uy * 1.1 - 78) / 13) ** 2))
-                o += band * (fbm(ux / 7, uy / 5) - 0.28) * 1.15 * night * (1 - v * 0.6)
+                // The milky band (its strength is kept from buildStatic), then the moon.
+                o += bandPre[i] * night * bandFade
                 if (moon.up) {
                   const dx = ux - moon.x
                   const dy = uy - moon.y
-                  const d = Math.hypot(dx, dy)
+                  const d = dx * dx + dy * dy < 64 ? Math.hypot(dx, dy) : Infinity
                   if (d < moonR) {
                     const sea =
                       Math.hypot(dx + 2.2, dy + 1.8) < 2.3 ||
@@ -997,7 +1166,7 @@ export function createScene() {
                       Math.hypot(dx - 4.6, dy + 1.4) < 0.7
                     const face = sea ? 2.05 + (fbm(dx + 20, dy + 20) - 0.5) * 0.7 : 3.2
                     o = lerp(o, face, smooth(0.15, 0.7, night))
-                  } else o += Math.exp(-(d - moonR) / 8) * 0.95 * night
+                  } else o += moonGlowAt(dx, dy) * 0.95 * night
                 }
               }
             } else if (m === M.FAR) {
@@ -1030,7 +1199,7 @@ export function createScene() {
             // Fog takes the far things first. The top stays dark enough to read the type on.
             if (murk > 0) {
               const deep = m === M.SKY ? 0.62 : m === M.FAR ? 0.86 : m === M.MID ? 0.66 : 0.3
-              const drifts = 0.72 + 0.5 * fbm((ux + (day.from + h) * 5) / 16, uy / 5)
+              const drifts = 0.72 + 0.5 * murkField((ux + murkDrift) / 16, uy / 5)
               o = lerp(o, mistTone, clamp(murk * deep * drifts * smooth(18, 46, uy), 0, 0.92))
             }
             if (flash > 0) o += flash * (m === M.SKY ? 0.9 : 0.35 + Math.max(0, -n) * 0.9)
@@ -1047,15 +1216,17 @@ export function createScene() {
             const y0 = Math.max(0, Math.floor((c.y - 18 * c.s) * K) + UP)
             const topLit = lerp(cloud, cloud - 0.9, sto)
             for (let y = y0; y <= Math.min(WATER - 1, Math.round(c.y * K) + UP); y++) {
-              const ly = down(y) - c.y
+              const ly = uyOf[y] - c.y
               for (let x = x0; x <= x1; x++) {
                 const i = y * CW + x
-                if ((mat[i]) !== M.SKY) continue
-                const px = across(x) - ox
+                if ((mat[i]) !== M.SKY || covered(x, y)) continue
+                const px = uxOf[x] - ox
                 let best = 0
                 let shade = 0
                 for (const p of c.puffs) {
                   const dx = (px - p[0]) / p[2]
+                  // Too far across to beat what's found, whatever the height.
+                  if (dx * dx >= 1 - best) continue
                   const dy = (ly - p[1]) / p[2]
                   const q = 1 - dx * dx - dy * dy
                   if (q > best) {
@@ -1073,30 +1244,28 @@ export function createScene() {
             }
           }
 
-        // The storm bank comes down from the top.
-        if (sto > 0.01) {
+        // The storm bank comes down from the top. Its bottoms were worked
+        // out above; a layer only paints where no later layer covers it.
+        if (stormPlan) {
+          const land = smooth(0, 0.3, sto)
           for (let k = 0; k < 3; k++) {
-            const bot0 = lerp(-18 - k * 4, k === 0 ? 45 : k === 1 ? 32 : 18, sto)
-            const dark = k === 0 ? 1 : k === 1 ? 0.62 : 0.22
-            const w = k === 0 ? 7.2 : k === 1 ? 10.5 : 14
-            const drift = (day.from + h) * (3 + k * 3)
+            const { bottom, dark, drift, roll: rollField } = stormPlan[k]
             for (let x = 0; x < CW; x++) {
-              const ux = across(x)
-              const q = (ux + drift) / w + k * 1.7
-              const belly =
-                Math.sqrt(Math.abs(Math.sin(q + Math.sin(q * 0.37) * 1.2))) * (3 + k * 1.2)
-              const rag =
-                (noise((ux + drift) / 20, 2 + k) - 0.5) * 12 +
-                (noise((ux + drift) / 1.8, 8 + k) - 0.5) * 1.6
-              const bottom = bot0 + belly + rag
-              for (let y = 0; y < Math.min(WATER, bottom * K + UP); y++) {
+              const ux = uxOf[x]
+              const edge = bottom[x]
+              let y = 0
+              if (stormCover && k < 2) {
+                const later = Math.max(stormPlan[k + 1].bottom[x], stormPlan[2].bottom[x])
+                y = Math.max(0, Math.ceil(later * K + UP))
+              }
+              for (; y < Math.min(WATER, edge * K + UP); y++) {
                 const i = y * CW + x
                 if ((mat[i]) !== M.SKY) continue
-                const uy = down(y)
-                const roll = fbm((ux + drift) / 10, uy / 4 + k * 5)
-                let o = dark + (roll - 0.45) * 0.75 + smooth(9, 0, bottom - uy) * 0.62
+                const uy = uyOf[y]
+                const roll = rollField((ux + drift) / 10, uy / 4 + k * 5)
+                let o = dark + (roll - 0.45) * 0.75 + smooth(9, 0, edge - uy) * 0.62
                 o += flash * (0.5 + roll * 0.9)
-                tone[i] = lerp(tone[i], o, smooth(0, 0.3, sto))
+                tone[i] = lerp(tone[i], o, land)
               }
             }
           }
@@ -1106,7 +1275,7 @@ export function createScene() {
               for (let x = 0; x < CW; x++) {
                 const i = y * CW + x
                 if ((mat[i]) !== M.SKY) continue
-                const q = Math.sin((across(x) + down(y) * 0.5 + (day.from + h) * 9) / 8.5)
+                const q = Math.sin((uxOf[x] + uyOf[y] * 0.5 + (day.from + h) * 9) / 8.5)
                 if (q > 0.1)
                   tone[i] =
                     (tone[i]) +
@@ -1119,8 +1288,8 @@ export function createScene() {
       const starry = night * clamp(1 - sto * 1.3, 0, 1) * (1 - fog * 0.6)
       if (starry > 0.02)
         for (const s of stars) {
-          const ux = across(s.x)
-          const uy = down(s.y)
+          const ux = uxOf[s.x]
+          const uy = uyOf[s.y]
           // None under the type, and none in the moon's own light.
           if (s.y < 25 * K && s.x < 66 * K) continue
               if (s.y < 25 * K && s.x > CW - 46 * K) continue
@@ -1175,21 +1344,28 @@ export function createScene() {
             }
         }
 
-      // Mist lies on the far shore.
-      if (mist > 0.02)
+      // Mist lies on the far shore. Where it lies is kept from
+      // buildStatic; only its drift is new each hour.
+      if (mist > 0.02) {
+        const mistDrift = (day.from + h) * 5
+        const mistField = fbmField(
+          (uxOf[0] + mistDrift) / 12,
+          (uxOf[CW - 1] + mistDrift) / 12,
+          uyOf[52 * K + UP] / 2.5,
+          uyOf[WATER - 1] / 2.5,
+        )
         for (let y = 52 * K + UP; y < WATER; y++) {
-          const uy = down(y)
+          const uy = uyOf[y]
           for (let x = 0; x < CW; x++) {
             const i = y * CW + x
             if ((mat[i]) > M.TREE) continue
-            const ux = across(x)
-            const shore = Math.exp(-(((uy - 67) / 3.2) ** 2)) * 0.85
-            const above = Math.exp(-(((uy - 60 - Math.sin(ux / 17) * 1.5) / 2) ** 2)) * 0.5
-            const n = 0.55 + 0.6 * fbm((ux + (day.from + h) * 5) / 12, uy / 2.5)
-            const lie = (shore + above * smooth(90, 40, ux)) * n * mist
+            const ux = uxOf[x]
+            const n = 0.55 + 0.6 * mistField((ux + mistDrift) / 12, uy / 2.5)
+            const lie = mistBase[i] * n * mist
             tone[i] = lerp(tone[i], mistTone, clamp(lie, 0, 0.9))
           }
         }
+      }
 
       // The lake.
       const bySun = sun.up && daylight > 0.3
@@ -1213,7 +1389,7 @@ export function createScene() {
             tone[i] = (base[i]) * lerp(1, 0.6, night)
             continue
           }
-          const ux = across(x)
+          const ux = uxOf[x]
           const chop =
             Math.sin(ux * 0.33 + d * 0.9 + t * 2.618) * 0.5 +
             Math.sin(ux * 0.17 - d * 0.6 - t * 5.235) * 0.5
@@ -1246,7 +1422,8 @@ export function createScene() {
 
     // Rain rings on the water.
     if (rain > 0.02)
-      for (const p of rings.slice(0, Math.round(rings.length * rain))) {
+      for (let pi = 0, pn = Math.round(rings.length * rain); pi < pn; pi++) {
+        const p = rings[pi]
         const cycle = Math.floor(rainT / p.per + p.ph)
         const a = (rainT / p.per + p.ph) % 1
         const cx = (p.x + cycle * 37) % (CW / K)
@@ -1297,25 +1474,28 @@ export function createScene() {
       }
 
     // To ink. The ramp is tightened round each ink, so flats stay flat.
-    for (let y = 0; y < SH; y++)
+    for (let y = 0; y < SH; y++) {
+      const screenRow = (y & 7) * 8
       for (let x = 0; x < CW; x++) {
         const i = y * CW + x
         if (bank[i]) {
           // Snow settles on the bank and on the tips of the reeds.
           const open = settled > 0 && y > 0 && !(bank[i - CW])
-          idx[i] = open && settled * 0.9 > screen(x, y) ? (night > 0.5 ? 2 : 3) : 0
+          idx[i] = open && settled * 0.9 > BAYER[screenRow + (x & 7)] ? (night > 0.5 ? 2 : 3) : 0
           continue
         }
         const v = clamp(tone[i], 0, 3)
         const f = Math.floor(v)
         const fr = clamp((v - f - 0.06) / 0.88, 0, 1)
-        idx[i] = Math.min(3, f + (fr > screen(x, y) ? 1 : 0))
+        idx[i] = Math.min(3, f + (fr > BAYER[screenRow + (x & 7)] ? 1 : 0))
       }
+    }
 
     // Nothing falls over the type: the place name on the left, the temperature on the right.
     const clear = (x) => (x < 66 * K ? 25 : x > CW - 46 * K ? 25 : 0) * K
     if (rain > 0.02)
-      for (const p of drops.slice(0, Math.round(drops.length * rain))) {
+      for (let pi = 0, pn = Math.round(drops.length * rain); pi < pn; pi++) {
+        const p = drops[pi]
         const y = Math.floor((p.y + rainT * p.v) % SH)
         for (let j = 0; j < (p.near ? 11 : 6); j++) {
           const yy = y - j
@@ -1326,7 +1506,8 @@ export function createScene() {
         }
       }
     if (snow > 0.02)
-      for (const p of flakes.slice(0, Math.round(flakes.length * snow))) {
+      for (let pi = 0, pn = Math.round(flakes.length * snow); pi < pn; pi++) {
+        const p = flakes[pi]
         const y = Math.floor((p.y + t * p.v) % SH)
         const x = Math.round((p.x + Math.sin(t * 1.3 + p.sway) * 5 + CW) % CW)
         if (y < clear(x)) continue

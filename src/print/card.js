@@ -30,6 +30,32 @@ function spring(x, v, to, dt, k, c) {
   return [x + speed * dt, speed]
 }
 
+/**
+ * How fast the hand was going when it let go, in hours a second, from the
+ * last stretch of the drag (`samples` of { t, from }). A hand that had
+ * already stopped, or barely moved, counts as still.
+ */
+export function fingerVelocity(samples, now) {
+  if (samples.length < 2) return 0;
+  const lastSample = samples[samples.length - 1];
+  if (now - lastSample.t > 90) return 0;
+  const first = samples.find(sample => lastSample.t - sample.t <= 110) ?? lastSample;
+  const dt = (lastSample.t - first.t) / 1000;
+  if (dt < 0.02) return 0;
+  return clamp((lastSample.from - first.from) / dt, -18, 18);
+}
+
+/**
+ * Where a fling lands: the hour under the hand, carried on by its speed
+ * for a short while, and never more than a few hours past it. The glide
+ * spring then settles on the nearest whole hour, over midnight if the
+ * next day is there to go to.
+ */
+export function flingTarget(target, velocity) {
+  if (Math.abs(velocity) < 1.2) return target;
+  return target + clamp(velocity * 0.18, -3.5, 3.5);
+}
+
 export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, days): picked by hand, `days` past the day shown
   stage.insertAdjacentHTML('beforeend', `<canvas class="picture" aria-hidden="true"></canvas>
     <div class="card" role="slider" tabindex="0" aria-label="Hour of the day" aria-valuemin="0">
@@ -75,7 +101,12 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     const tall = h / cell, foot = Math.max(FOOT, Math.min(FOOT_PX / cell, tall - LAND));
     const up = Math.max(0, Math.floor(tall - LAND - foot)), rows = Math.ceil(Math.max(up + LAND, tall));
     drawn = '';
-    scale = cell * Math.min(4, devicePixelRatio || 1);
+    // A whole number of device pixels to a cell: the print then goes up
+    // in one hard-edged step (print.js) instead of up past the screen
+    // and back down, and the compositor takes the last fraction. At a
+    // phone's size that is 4 where it was 4.27, and the dither reads
+    // the same.
+    scale = Math.max(1, Math.round(cell * Math.min(4, devicePixelRatio || 1)));
     painter.postMessage({ size: { cells, rows, up, cell, scale } });
     stage.style.setProperty('--card-foot', `${(up + LAND) * cell}px`);
     stage.style.setProperty('--cell', `${cell}px`);
@@ -110,7 +141,9 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     }
     const DT = 1 / 240;
     for (; owed >= DT; owed -= DT) {
-      if (held) [s.h, s.v] = spring(s.h, s.v, s.target, DT, 3000, 105);
+      // Stiff enough to stay under the finger: the lag is c/k of a second
+      // of travel, about 23ms, so the picture does not trail the hand.
+      if (held) [s.h, s.v] = spring(s.h, s.v, s.target, DT, 6500, 150);
       else if (s.mode === 'glide') {
         [s.h, s.v] = spring(s.h, s.v, s.target, DT, 130, 22);
         if (Math.abs(s.h - s.target) < 0.006 && Math.abs(s.v) < 0.05) { s.h = s.target; s.v = 0; s.mode = 'rest'; }
@@ -186,12 +219,16 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
   // From wherever it's taken hold of: the window's width is REACH hours. A mouse is held where it is
   // once it moves (pointer lock), so there's no edge to run into.
   let from = 0, at = 0, moved = 0;
+  // Where the hand has just been, for the fling when it lets go.
+  let samples = [];
   const locked = () => document.pointerLockElement === card;
   const under = event => {
     const by = locked() ? event.movementX : event.clientX - at;
     at = event.clientX;
     moved += Math.abs(by);
     from += (by / card.clientWidth) * (locked() ? HELD : REACH);
+    samples.push({ t: event.timeStamp, from });
+    while (samples.length > 2 && event.timeStamp - samples[0].t > 140) samples.shift();
     if (moved > 3 && !asked && event.pointerType === 'mouse') lock();
     // Past either end it follows a quarter of the way.
     return from < low() ? from * 0.25 : from > high() ? high() + (from - high()) * 0.25 : from;
@@ -208,20 +245,32 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     from = s.h;
     at = event.clientX;
     moved = 0;
+    samples = [{ t: event.timeStamp, from }];
     asked = false;
     card.setPointerCapture(event.pointerId);
     travel(under(event), 'drag', true);
   }
-  function release() {
+  function release(event, fling = true) {
     touch = holder = null;
     if (locked()) document.exitPointerLock();
     if (s.mode !== 'drag') return;
-    travel(s.target, 'glide', true);
+    // Let go mid-swipe and the hour carries on with the hand's speed,
+    // settling on a whole hour; let go still and it settles where it is.
+    // A cancelled pointer, and reduced motion, never fling.
+    const velocity = fling && !calmer.matches
+      ? fingerVelocity(samples, event?.timeStamp ?? performance.now())
+      : 0;
+    if (velocity) s.v = clamp(velocity, -12, 12);
+    travel(flingTarget(s.target, velocity), 'glide', true);
+    // Flung against an end with no day past it: soften the bounce back.
+    if ((s.target <= low() && s.v < 0) || (s.target >= high() && s.v > 0)) s.v *= 0.35;
   }
-  const letGo = event => { if (event.pointerId === (touch?.id ?? holder)) release(); };
+  const letGo = event => {
+    if (event.pointerId === (touch?.id ?? holder)) release(event, event.type !== 'pointercancel');
+  };
   card.addEventListener('pointerdown', event => {
     if (!day || event.button !== 0) return;
-    if (s.mode === 'drag') release();
+    if (s.mode === 'drag') release(event, false);
     // A finger may be starting to scroll the page.
     if (event.pointerType === 'touch') touch = { id: event.pointerId, x: event.clientX, y: event.clientY };
     else grab(event);
@@ -233,7 +282,13 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
       return;
     }
     if (s.mode !== 'drag' || event.pointerId !== holder) return;
-    travel(under(event), 'drag', true);
+    // Every sample the browser folded into this move (Safari 18.2 and
+    // later, and the other engines), so a fast swipe is followed at the
+    // hand's own rate and its speed is the hand's, not the frame's.
+    const folded = event.getCoalescedEvents?.() ?? [];
+    let to = s.target;
+    for (const sample of folded.length ? folded : [event]) to = under(sample);
+    travel(to, 'drag', true);
   });
   for (const name of ['pointerup', 'pointercancel']) card.addEventListener(name, letGo);
   // Taken for the lock, the capture is lost without being let go of.

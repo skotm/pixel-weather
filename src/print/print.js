@@ -48,12 +48,10 @@ export function createPrint(out) {
           between.height = mh
         }
         midCtx.imageSmoothingEnabled = false
-        midCtx.clearRect(0, 0, mw, mh)
         midCtx.drawImage(cells, 0, 0, mw, mh)
         from = between
       }
       outCtx.imageSmoothingEnabled = from === between || scale < 1
-      outCtx.clearRect(0, 0, w, h)
       outCtx.drawImage(from, 0, 0, w, h)
     },
   }

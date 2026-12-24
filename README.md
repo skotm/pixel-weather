@@ -61,7 +61,8 @@ GitHub Pages では main ブランチの直下をそのまま公開できます�
 
 ## ライセンス
 
-二重ライセンスです。
+ライセンスは部分ごとに分かれています。全文はそれぞれのファイルに
+同梱しています。
 
 - **アプリ本体のコードは GPL-3.0**（[LICENSE](LICENSE)）。
   [atmos-weather-app](https://github.com/samsaraserenade/atmos-weather-app)
@@ -75,8 +76,17 @@ GitHub Pages では main ブランチの直下をそのまま公開できます�
   競合する製品を作ること、自作と偽ること・ライセンス表示を消すことは
   できません。
 
-GPL のコードとこの絵を組み合わせて、ピクセル天気全体として渡すことは
-できます（atmos-weather-app が Weather で行っているのと同じ形です）。
+- **フォント（`assets/fonts/`）は PixelMplus12**（itouhiro 作、
+  https://itouhiro.hatenablog.com/entry/20130602/font ）で、
+  **M+ FONT LICENSE**（[assets/fonts/LICENSE.txt](assets/fonts/LICENSE.txt)）。
+  GPL の対象外です。改変・商用・再配布が自由で無保証のライセンスです。
+  woff2 は仮名・英数などのベースと漢字（JIS第1水準／第2水準）に分割し、
+  `assets/fonts.css` の unicode-range で必要な分だけ読み込みます
+  （グリフ自体は変更していません）。
+
+GPL のコードとこの絵・フォントを組み合わせて、ピクセル天気全体として
+渡すことはできます（atmos-weather-app が Weather で行っているのと
+同じ形です）。
 
 天気データは気象庁のもので、上記の公共データ利用規約に従います。
 
@@ -86,6 +96,7 @@ GPL のコードとこの絵を組み合わせて、ピクセル天気全体と�
 | --- | --- |
 | `index.html` | 入口 |
 | `assets/app.css` | 画面のスタイル（atmos-weather-app 由来・改変） |
+| `assets/fonts.css` / `assets/fonts/` | PixelMplus12（M+ FONT LICENSE）の @font-face と woff2 サブセット |
 | `src/app.js` | アプリ本体（atmos-weather-app の panel.js 由来・改変） |
 | `src/jma.js` | 気象庁データの取得・整形・区域検索 |
 | `src/conditions.js` | 気象庁の天気語・天気コード → 絵とアイコンの対応 |

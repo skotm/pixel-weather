@@ -1,0 +1,25 @@
+PixelMplus12
+============
+
+The font files in this folder are PixelMplus12 (Regular and Bold) by
+itouhiro (https://itouhiro.hatenablog.com/entry/20130602/font), an
+outline version of the M+ BITMAP FONTS. They are subset into woff2
+chunks (a kana/latin base and JIS level 1 / level 2 kanji chunks,
+split by unicode-range in
+assets/fonts.css); the glyphs themselves are unchanged.
+
+Copyright (C) 2013 itouhiro
+Copyright (C) 2013 M+ Font Project
+
+These fonts are under the M+ FONT LICENSE, not under this repository's
+GPL. The license text:
+
+  これらのフォントはフリー（自由な）ソフトウエアです。
+  あらゆる改変の有無に関わらず、また商業的な利用であっても、自由に
+  ご利用、複製、再配布することができますが、全て無保証とさせて
+  いただきます。
+
+  These fonts are free software. Unlimited permission is granted to
+  use, copy, and distribute them, with or without modification, either
+  commercially or noncommercially. THESE FONTS ARE PROVIDED "AS IS"
+  WITHOUT WARRANTY.
