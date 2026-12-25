@@ -1,18 +1,19 @@
 // pixel-weather (ピクセル天気) — GPL-3.0 (see LICENSE).
 // 天気のソース選択（気象庁が初期値／Open-Meteo）と、気象庁モードで
-// 地域時系列予報の範囲外を Open-Meteo の3時間スロットで補完すること、
-// 補完できないときの日別天気語フォールバック。
+// 地域時系列予報の範囲を超えたら表示全体が Open-Meteo へ自動で
+// 切り替わること、切り替えられないときの日別天気語フォールバック。
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { WMO_WEATHER, wmoCondition } from '../src/conditions.js';
 import { weatherSourceOf } from '../src/settings.js';
 import {
-  compassJa, complementWithOpenMeteo, fetchOpenMeteoForecast, normalizeOpenMeteoCodes,
-  normalizeOpenMeteoForecast, omHourlyForDate, openMeteoForecastUrl, openMeteoUrl, pictureHourOm,
+  compassJa, complementWithOpenMeteo, fetchHourlyTemps, fetchOpenMeteoForecast,
+  normalizeOpenMeteoCodes, normalizeOpenMeteoForecast, omHourlyForDate,
+  openMeteoForecastUrl, openMeteoUrl, pictureHourOm,
 } from '../src/openmeteo.js';
 import {
-  dailyForDate, jmaCoveredDates, jmaHourlyForDate, normalizeForecast, normalizeTimeSeries,
-  pictureHour,
+  autoOpenMeteoForecast, dailyForDate, inTimeSeriesRange, jmaCoveredDates,
+  jmaHourlyForDate, normalizeForecast, normalizeTimeSeries, pictureHour,
 } from '../src/jma.js';
 import { stringsOf, windTextEn } from '../src/i18n.js';
 import { weekHtml } from '../src/ui/rows.js';
@@ -31,6 +32,13 @@ test('天気のソース: 初期値は気象庁、保存された選択だけが
   assert.match(stringsOf('ja').sourceTempOmComplement, /範囲外：Open-Meteo/);
   assert.match(stringsOf('ja').omComplement, /範囲外.*Open-Meteo.*3時間ごと/);
   assert.match(stringsOf('en').omComplement, /Open-Meteo weather \(every 3 hours\)/);
+  // 自動切替の出典行・注記（日英、1行）
+  assert.equal(stringsOf('ja').sourceOmAuto, '予報：Open-Meteo（気象庁の予報範囲外）');
+  assert.equal(stringsOf('en').sourceOmAuto, 'Forecast: Open-Meteo (outside JMA range)');
+  assert.match(stringsOf('ja').autoSwitching, /範囲外.*Open-Meteoを表示中/);
+  assert.match(stringsOf('en').autoSwitching, /Outside the JMA forecast range.*Open-Meteo/);
+  assert.match(stringsOf('ja').omAuto, /自動で切り替わっています/);
+  assert.match(stringsOf('en').omAuto, /switched to Open-Meteo automatically/);
 });
 
 test('WMO天気コード: 全コードに日英の言葉・アイコン・絵の条件と強さ', () => {
@@ -275,4 +283,48 @@ test('気象庁モード: 範囲外はOpen-Meteoの3時間スロットで補完�
   assert.match(url, /past_days=1/);
   assert.match(url, /forecast_days=8/);
   assert.match(url, /weather_code/);
+});
+
+test('気象庁モード: 範囲を超えたらOpen-Meteo全要素へ自動切替、範囲内は気象庁', async () => {
+  const forecast = jmaForecast(); // VPFD 24日18時〜25日21時スロット
+  const om = normalizeOpenMeteoForecast(omForecastJson()); // 24〜30日
+  forecast.temps = { byHour: {}, codesByHour: {}, om };
+  // 範囲内（今日18時・明日12時・明日23時は21時スロット内）は気象庁のまま
+  for (const [date, hour] of [['2026-12-24', 18], ['2026-12-24', 23], ['2026-12-25', 0], ['2026-12-25', 12], ['2026-12-25', 23]]) {
+    assert.equal(inTimeSeriesRange(forecast, date, hour), true, `${date} ${hour}時`);
+    assert.equal(autoOpenMeteoForecast(forecast, date, hour), null, `${date} ${hour}時は切替なし`);
+  }
+  // 範囲外（今日の早い時刻・明後日・3日先）は自動切替
+  for (const [date, hour] of [['2026-12-24', 0], ['2026-12-24', 3], ['2026-12-24', 17], ['2026-12-26', 12], ['2026-12-27', 12]]) {
+    assert.equal(inTimeSeriesRange(forecast, date, hour), false, `${date} ${hour}時`);
+    assert.equal(autoOpenMeteoForecast(forecast, date, hour), om, `${date} ${hour}時は自動切替`);
+  }
+  // 切替先は時間別そのまま: 天気・降水確率・風・週間すべてOpen-Meteo
+  const switched = autoOpenMeteoForecast(forecast, '2026-12-26', 12);
+  const entry = omHourlyForDate(switched, '2026-12-26')[12];
+  assert.equal(entry.code, 2);
+  assert.equal(entry.pop, 40, '降水確率はOpen-Meteoの1時間値');
+  assert.equal(entry.windSpeed, 3.2);
+  assert.equal(compassJa(entry.windDirection), '北東');
+  assert.equal(switched.days.find(day => day.date === '2026-12-26').wmoCode, 0, '週間もOpen-Meteo日別');
+  // 設定の選択は判定で書き換わらない（表示だけの一時切替）
+  assert.equal(weatherSourceOf('jma'), 'jma');
+  // Open-Meteo取得失敗（tempsなし／omなし）は切替せず日別フォールバック
+  assert.equal(autoOpenMeteoForecast({ ...forecast, temps: null }, '2026-12-26', 12), null);
+  assert.equal(autoOpenMeteoForecast({ ...forecast, temps: { byHour: {}, om: null } }, '2026-12-26', 12), null);
+  const daily = jmaHourlyForDate({ ...forecast, temps: null }, '2026-12-26');
+  assert.equal(pictureHour(daily[12]).label, '晴れ 時々 くもり（日別）');
+  // Open-Meteoに無い日（31日）は切替せず範囲外・日別のまま
+  assert.equal(autoOpenMeteoForecast(forecast, '2026-12-31', 12), null);
+  // 気温取得に予報一式が同梱される（降水確率・風・日別、過去側〜週間分）
+  const url = openMeteoUrl(35.69, 139.76);
+  assert.match(url, /precipitation_probability/);
+  assert.match(url, /wind_speed_10m/);
+  assert.match(url, /daily=weather_code/);
+  assert.match(url, /wind_speed_unit=ms/);
+  const fetched = await fetchHourlyTemps({ lat: 35.69, lon: 139.76 }, {
+    fetchImpl: async () => ({ ok: true, json: async () => omForecastJson() }),
+  });
+  assert.equal(fetched.om.days.length, 7);
+  assert.equal(omHourlyForDate(fetched.om, '2026-12-25')[12].pop, 40);
 });

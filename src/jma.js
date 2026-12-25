@@ -14,7 +14,7 @@ import {
   conditionFromCode, conditionFromWord, jmaWeatherLabel, jmaWeatherLabelEn, weatherWordEn,
   wmoCondition,
 } from './conditions.js';
-import { fetchHourlyTemps } from './openmeteo.js';
+import { fetchHourlyTemps, omHourlyForDate } from './openmeteo.js';
 
 const BASE = 'https://www.jma.go.jp/bosai';
 export const FORECAST_TTL_MS = 60 * 60 * 1000;
@@ -325,6 +325,29 @@ export function jmaHourlyForDate(forecast, date) {
   });
 }
 
+/** その時刻が地域時系列予報（VPFD）の3時間スロット内かどうか。 */
+export function inTimeSeriesRange(forecast, date, hour) {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return false;
+  return jmaHourlyForDate(forecast, date)?.[hour]?.kind === 'slot';
+}
+
+/**
+ * 気象庁モードの自動切替判定。表示時刻が地域時系列予報の範囲を超え
+ * （過去側・将来側とも）、Open-Meteo 予報一式（temps.om）にその時刻の
+ * 天気があるとき、その一式を返す（表示全体を Open-Meteo に切り替える）。
+ * 範囲内、または Open-Meteo を取得できていないときは null（気象庁表示の
+ * まま、日別天気語等へフォールバック）。判定は3時間スロット単位で
+ * 決定的なので、境界をドラッグしても表示はちらつかない。設定の
+ * 「天気のソース」はここでは書き換えない（一時的な表示切替）。
+ */
+export function autoOpenMeteoForecast(forecast, date, hour) {
+  if (inTimeSeriesRange(forecast, date, hour)) return null;
+  const om = forecast?.temps?.om ?? null;
+  if (!om) return null;
+  const entry = omHourlyForDate(om, date)?.[hour];
+  return entry && entry.code != null ? om : null;
+}
+
 /**
  * 絵に渡す1時間分: { temp, condition, intensity, label }。
  * 天気・label は気象庁の天気語（英語表示では英語の言葉）。
@@ -519,8 +542,9 @@ export async function fetchPlaceForecast(place, { signal } = {}) {
     forecast = normalizeForecast(forecastJson, place.class10, pointStation.code) ?? forecast;
   }
   const point = pointStation ?? stations[0] ?? null;
-  // 気温だけ Open-Meteo（代表地点の時間別）。失敗しても予報全体は
-  // 失敗にせず、気温は気象庁の3時間値へフォールバックする。
+  // 気温と、範囲外での自動切替用の予報一式は Open-Meteo（代表地点の
+  // 時間別）。失敗しても予報全体は失敗にせず、気温は気象庁の3時間値、
+  // 範囲外は日別天気語へフォールバックする。
   let temps = null;
   if (point) {
     try { temps = await fetchHourlyTemps(point, { signal }); } catch { temps = null; }

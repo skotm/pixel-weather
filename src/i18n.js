@@ -60,6 +60,8 @@ export const STRINGS = {
     sourceForecast: report => `予報：気象庁（${report}発表）`,
     sourceForecastPlain: '予報：気象庁',
     sourceOm: '予報：Open-Meteo',
+    sourceOmAuto: '予報：Open-Meteo（気象庁の予報範囲外）',
+    autoSwitching: 'いま気象庁の予報範囲外のため、Open-Meteoを表示中です',
     sourceTempOm: '気温：Open-Meteo',
     sourceTempOmComplement: '気温・範囲外：Open-Meteo',
     sourceTempJma: '気温：気象庁（3時間ごと）',
@@ -84,6 +86,7 @@ export const STRINGS = {
     wind: (direction, speed) => `${direction}の風${speed != null ? ` ${speed}m/s` : ''}`,
     windUnknown: '風 —',
     omComplement: '地域時系列予報の範囲外のため、Open-Meteoの天気です（3時間ごと）',
+    omAuto: '気象庁の予報範囲外のため、Open-Meteo表示に自動で切り替わっています',
     weekly: '週間予報',
     pop: pop => (pop == null ? '降水確率 —' : `降水確率 ${pop}%`),
     reliability: value => `信頼度 ${value}`,
@@ -107,14 +110,18 @@ export const STRINGS = {
     placesFull: max => `地点は${max}件までです。先に1件削除してください。`,
     remove: '削除',
     notes: ({ office, report, weeklyReport, tempStation, tempSource }) => [
-      `予報：気象庁（${office} ${report}発表）。週間予報の発表は${weeklyReport}です。絵で辿れるのは週間分までで、地域時系列予報（3時間ごと、約30時間分）の範囲はその天気、それ以外の時刻・日は Open-Meteo の天気（3時間ごと）で補完し、取得できないときは府県・週間予報の日別天気語を「（日別）」と明示して表示します。週間予報の気温は${tempStation}の値です。`,
+      `予報：気象庁（${office} ${report}発表）。週間予報の発表は${weeklyReport}です。絵で辿れるのは週間分までで、地域時系列予報（3時間ごと、約30時間分）の範囲を超えた時刻は、天気・降水確率・風・週間表示まで含めて Open-Meteo 表示に自動で切り替わります（出典行に明示、設定の選択は変わりません）。Open-Meteo を取得できないときは府県・週間予報の日別天気語を「（日別）」と明示して表示します。週間予報の気温は${tempStation}の値です。`,
       tempSource === 'open-meteo'
-        ? '気温バーと大きな気温数字は Open-Meteo の時間別予報（代表地点）です。天気・降水確率（府県予報の6時間値、無い日は週間予報の日別値）・風・週間予報は気象庁のもので、気温の数字が気象庁の代表地点気温とずれることがあります。'
+        ? '気温バーと大きな気温数字は Open-Meteo の時間別予報（代表地点）です。地域時系列予報の範囲内では、天気・降水確率（府県予報の6時間値）・風・週間予報は気象庁のもので、気温の数字が気象庁の代表地点気温とずれることがあります。'
         : 'Open-Meteo の気温を取得できなかったため、気温バーと大きな気温数字は気象庁の気温を表示しています（地域時系列予報の範囲は3時間ごと、日別表示の日は最高気温）。降水確率は府県予報の6時間値、無い日は週間予報の日別値です。',
       'Open-Meteo の無料APIは非商用のみで、データは CC BY 4.0（出典表示で利用可）です。気象庁のコンテンツは公共データ利用規約に基づいて利用しています。',
     ],
     notesOm: ({ pointName }) => [
       `予報：Open-Meteo（区域の代表地点${pointName ? `・${pointName}` : ''}の時間別予報、7日分）。天気・気温・降水確率・風・週間予報はすべて Open-Meteo のもので、気象庁の予報ではありません。地点名は気象庁の一次細分区域名のままです。`,
+      'Open-Meteo の無料APIは非商用のみで、データは CC BY 4.0（出典表示で利用可）です。',
+    ],
+    notesAuto: ({ pointName }) => [
+      `いま見ている時刻は気象庁の地域時系列予報（3時間ごと、約30時間分）の範囲外のため、Open-Meteo 表示に自動で切り替わっています。天気・気温・降水確率・風・週間予報はすべて Open-Meteo（区域の代表地点${pointName ? `・${pointName}` : ''}の時間別予報）のもので、気象庁の予報ではありません。範囲内の時刻に戻ると気象庁表示に戻ります。設定の「天気のソース」は気象庁のままです。`,
       'Open-Meteo の無料APIは非商用のみで、データは CC BY 4.0（出典表示で利用可）です。',
     ],
     credit: '絵：chatcn「Pixel weather」（Aaditya Chowdhury）。アプリのコードはGPL-3.0、絵はchatcn Licenseです（リポジトリのREADME参照）。',
@@ -132,6 +139,8 @@ export const STRINGS = {
     sourceForecast: report => `Forecast: JMA ${report}`,
     sourceForecastPlain: 'Forecast: JMA',
     sourceOm: 'Forecast: Open-Meteo',
+    sourceOmAuto: 'Forecast: Open-Meteo (outside JMA range)',
+    autoSwitching: 'Outside the JMA forecast range: showing Open-Meteo',
     sourceTempOm: 'Temp: Open-Meteo',
     sourceTempOmComplement: 'Temp/outside: Open-Meteo',
     sourceTempJma: 'Temp: JMA (3-hourly)',
@@ -156,6 +165,7 @@ export const STRINGS = {
     wind: (direction, speed) => `Wind ${direction}${speed != null ? ` ${speed} m/s` : ''}`,
     windUnknown: 'Wind —',
     omComplement: 'Outside the regional time-series range: Open-Meteo weather (every 3 hours)',
+    omAuto: 'Outside the JMA forecast range: switched to Open-Meteo automatically',
     weekly: 'Weekly forecast',
     pop: pop => (pop == null ? 'Chance of rain —' : `Chance of rain ${pop}%`),
     reliability: value => `Reliability ${value}`,
@@ -179,14 +189,18 @@ export const STRINGS = {
     placesFull: max => `At most ${max} places. Remove one first.`,
     remove: 'Remove',
     notes: ({ report, weeklyReport, tempStation, tempSource }) => [
-      `Forecast: JMA (issued ${report}). The weekly forecast was issued ${weeklyReport}. The picture traces a week: within the regional time-series forecast (every 3 hours, about 30 hours) it shows that weather, and outside it Open-Meteo weather every 3 hours, or — when that cannot be fetched — the daily weather words of the prefectural and weekly forecasts, marked "(daily)". Weekly temperatures are for ${tempStation}.`,
+      `Forecast: JMA (issued ${report}). The weekly forecast was issued ${weeklyReport}. The picture traces a week: beyond the regional time-series forecast (every 3 hours, about 30 hours) the display switches to Open-Meteo automatically, weekly forecast included (marked in the source line; your source setting does not change). When Open-Meteo cannot be fetched, the daily weather words of the prefectural and weekly forecasts are shown instead, marked "(daily)". Weekly temperatures are for ${tempStation}.`,
       tempSource === 'open-meteo'
-        ? 'The temperature bars and the big temperature are Open-Meteo hourly forecasts for the representative point. The weather, chance of rain (6-hour values from the prefectural forecast, or the weekly daily value where there are none), wind and weekly forecast are the JMA\'s, so the temperature may differ from the JMA representative-point value.'
+        ? 'The temperature bars and the big temperature are Open-Meteo hourly forecasts for the representative point. Within the regional time-series range, the weather, chance of rain (6-hour values from the prefectural forecast), wind and weekly forecast are the JMA\'s, so the temperature may differ from the JMA representative-point value.'
         : 'Open-Meteo temperatures could not be fetched, so the bars and the big temperature show JMA temperatures (every 3 hours within the time-series range, the day\'s high on daily days). The chance of rain is the 6-hour value from the prefectural forecast, or the weekly daily value where there is none.',
       'The Open-Meteo free API is for non-commercial use; its data is CC BY 4.0 with attribution. JMA content is used under its public data terms.',
     ],
     notesOm: () => [
       'Forecast: Open-Meteo (hourly, 7 days, for the area\'s representative point). The weather, temperature, chance of rain, wind and weekly forecast are all Open-Meteo\'s, not the JMA\'s. The place name is still the JMA primary forecast area.',
+      'The Open-Meteo free API is for non-commercial use; its data is CC BY 4.0 with attribution.',
+    ],
+    notesAuto: () => [
+      'The hour on screen is outside the JMA regional time-series forecast (every 3 hours, about 30 hours), so the display has switched to Open-Meteo automatically. The weather, temperature, chance of rain, wind and weekly forecast are all Open-Meteo\'s (hourly, for the area\'s representative point), not the JMA\'s. Drag back inside the range to return to the JMA display; the weather source setting stays on JMA.',
       'The Open-Meteo free API is for non-commercial use; its data is CC BY 4.0 with attribution.',
     ],
     credit: 'Picture: chatcn "Pixel weather" (Aaditya Chowdhury). The app code is GPL-3.0; the picture is under the chatcn License (see the repository README).',

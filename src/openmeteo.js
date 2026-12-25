@@ -1,9 +1,11 @@
 // pixel-weather (ピクセル天気) — GPL-3.0 (see LICENSE).
-// Open-Meteo の時間別予報。天気のソースが気象庁のときは、ここが受け持つ
-// のは絵の下の気温バーと大きな気温数字の1時間刻みの気温だけで、天気の
-// 言葉・絵の条件・週間・降水確率・風は気象庁（src/jma.js）。天気の
-// ソースに Open-Meteo を選んだときは、天気・気温・降水確率・風・週間
-// すべてをここから取る（7日分、時間別）。
+// Open-Meteo の時間別予報。天気のソースが気象庁のときは、絵の下の
+// 気温バーと大きな気温数字の1時間刻みの気温を受け持ち、地域時系列
+// 予報（VPFD）の範囲を超えた時刻は表示全体（天気・降水確率・風・
+// 週間）が自動で Open-Meteo 表示に切り替わる（設定の選択は書き換え
+// ない。判定は src/jma.js の autoOpenMeteoForecast）。範囲内は気象庁
+// （src/jma.js）。天気のソースに Open-Meteo を選んだときは、天気・
+// 気温・降水確率・風・週間すべてをここから取る（7日分、時間別）。
 // 座標は区域の代表地点（気象庁 forecast_area.json 対応表のアメダス観測所）。
 //
 // Open-Meteo の無料APIは非商用のみ。データ自体は CC BY 4.0 で、出典表示
@@ -20,13 +22,16 @@ export function openMeteoUrl(lat, lon) {
   const params = new URLSearchParams({
     latitude: String(lat),
     longitude: String(lon),
-    // 気温バー用に加え、気象庁モードで地域時系列予報の範囲外の天気を
-    // 3時間スロットで補完するための weather_code も一緒に取る
-    hourly: 'temperature_2m,weather_code',
+    // 気温バー用に加え、気象庁モードで地域時系列予報の範囲を超えた
+    // ときに表示全体を自動で切り替えるため、天気・降水確率・風・
+    // 日別（週間）も一式一緒に取る（取得は1回）
+    hourly: 'temperature_2m,weather_code,precipitation_probability,wind_speed_10m,wind_direction_10m',
+    daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
     timezone: 'Asia/Tokyo',
     // 今日の早い時刻（過去側）を埋めるため昨日分から、週間分（7日先）まで
     past_days: '1',
     forecast_days: '8',
+    wind_speed_unit: 'ms',
   });
   return `${API}?${params}`;
 }
@@ -65,8 +70,10 @@ export function normalizeOpenMeteoCodes(json) {
 }
 
 /**
- * 代表地点の時間別気温と weather_code を取る。
+ * 代表地点の時間別気温と weather_code、予報一式（om、自動切替用）を取る。
  * 失敗は例外（呼び出し側で気象庁の気温・日別天気語へフォールバック）。
+ * 日別が欠けて一式に整えられなくても気温は使う（om: null、その場合
+ * 自動切替はせず従来の補完・日別表示になる）。
  */
 export async function fetchHourlyTemps(point, { signal, fetchImpl = fetch } = {}) {
   if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return null;
@@ -75,12 +82,20 @@ export async function fetchHourlyTemps(point, { signal, fetchImpl = fetch } = {}
   const json = await response.json();
   const byHour = normalizeOpenMeteo(json);
   if (!byHour) throw new Error('open-meteo parse failed');
-  return { byHour, codesByHour: normalizeOpenMeteoCodes(json), fetchedAt: Date.now() };
+  return {
+    byHour,
+    codesByHour: normalizeOpenMeteoCodes(json),
+    om: normalizeOpenMeteoForecast(json),
+    fetchedAt: Date.now(),
+  };
 }
 
 /**
- * 気象庁モードで地域時系列予報（VPFD）の範囲外の時刻を、Open-Meteo の
- * weather_code の3時間スロットで補完する。スロット開始時刻のコードを
+ * 気象庁モードの絵で、地域時系列予報（VPFD）の範囲外の時刻のラベルを
+ * Open-Meteo の weather_code の3時間スロットで補完する（表示時刻自体が
+ * 範囲外なら自動切替で時間別そのままになるため、これは範囲内の時刻を
+ * 見ているときの他の時刻と、自動切替できないときのフォールバック）。
+ * スロット開始時刻のコードを
  * 区間（開始〜開始+3時間）の天気とし、kind: 'om' とする（表示側で
  * 「範囲外はOpen-Meteo（3時間ごと）」と明示する）。降水確率・風・
  * 日別気温は元のエントリ（日別予報由来）のものを残す。コードが無い
