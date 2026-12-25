@@ -16,7 +16,10 @@
 // chance of rain, wind and the week are all Open-Meteo's hourly
 // forecast for the area's representative point, 7 days of it. Details,
 // the week, places and display settings live in the sheet behind ≡.
-// Places are 一次細分区域 (class10) either way.
+// Places are 一次細分区域 (class10) either way. A search bar (shown by
+// default, movable by triple-click / long-press, settings in the
+// sheet) makes the page usable as a browser start page; its pure
+// logic is src/searchbar.js.
 import {
   FORECAST_TTL_MS, autoOpenMeteoForecast, fetchPlaceForecast, jmaCoveredDates,
   jmaHourlyForDate, loadAmedasTable, loadForecastArea, loadHierarchy, nearestArea,
@@ -39,6 +42,10 @@ import { esc, weekHtml } from './ui/rows.js';
 import { pixelIconSize } from './ui/pixel-icons.js';
 import { ICONS } from './ui/icons.js';
 import { jmaWeatherLabelEn, weatherWordEn, wmoCondition } from './conditions.js';
+import {
+  SEARCH_ENGINES, clampSearchCenter, searchCenterOf, searchRatioOf,
+  searchSettingsOf, searchTargetUrl, snapSearchCenter,
+} from './searchbar.js';
 
 const $ = (selector, from = document) => from.querySelector(selector);
 const sourceEl = $('#source');
@@ -57,6 +64,7 @@ try { saved = JSON.parse(localStorage.getItem(STORE_KEY)) ?? {}; } catch { saved
 let units = unitsOf(saved.units);
 let lang = languageOf(saved.language, navigator.language);
 let source = weatherSourceOf(saved.source); // 'jma'（初期値）| 'open-meteo'
+let search = searchSettingsOf(saved.search); // 検索バー: 表示（初期値オン）・エンジン・位置比率
 let pick = null; // null: now; else { date, hour }
 let data = null; // the shown place's forecast, in the chosen source's shape
 let dataStale = false;
@@ -70,7 +78,7 @@ const isOm = () => source === 'open-meteo';
 function save() {
   try {
     localStorage.setItem(STORE_KEY, JSON.stringify({
-      places: placesOf(saved), shown: saved.shown, units, language: lang, source,
+      places: placesOf(saved), shown: saved.shown, units, language: lang, source, search,
       cache: saved.cache ?? {}, cacheOm: saved.cacheOm ?? {},
     }));
   } catch { /* 保存できなくても表示は続ける */ }
@@ -188,6 +196,7 @@ function render() {
   document.documentElement.lang = lang;
   menuBtn.setAttribute('aria-label', strings.menu);
   menuBtn.title = strings.menu;
+  applySearchBar();
 
   const refreshSheet = () => { if (sheet?.dataset.kind === 'menu') fillMenu(sheet); };
   document.body.classList.toggle('no-forecast', !data);
@@ -285,8 +294,212 @@ for (const name of ['pointermove', 'pointerdown', 'pointerup', 'keydown']) {
 $('.card').addEventListener('dblclick', toNow);
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
-  if (sheet) closeSheet(); else toNow();
+  // 優先順: 検索バーの移動終了 → シートを閉じる → 検索入力のフォーカス外し
+  // （1回目）→ 現在時刻へ復帰（2回目）。
+  if (searchMoving) exitSearchMove();
+  else if (sheet) closeSheet();
+  else if (document.activeElement === searchInput) searchInput.blur();
+  else toNow();
 });
+
+// ── 検索バー（スタート画面用） ──
+// 案4「面だけ」: 枠・影なし、面1枚（通常59%→入力中85%不透明）。
+// 絵の上に浮かぶので、バーの上では時刻ドラッグは始まらない（カードの
+// 子ではない）。予報が取れていない画面でも検索は使えるよう body 直下。
+// 移動はトリプルクリック（スマホは長押し約500ms）で移動モードに入り、
+// ドラッグで置く。位置はバー中心の画面比率で保存する。
+
+const searchWrap = document.createElement('div');
+searchWrap.className = 'search-wrap';
+searchWrap.innerHTML = `
+  <form class="searchbar" role="search">
+    ${ICONS.search}
+    <input type="text" class="search-input" autocomplete="off" autocapitalize="off"
+      spellcheck="false" inputmode="search" enterkeyhint="search">
+  </form>
+  <div class="search-frame" hidden aria-hidden="true"><i></i><i></i><i></i><i></i>
+    <span class="search-chip"></span></div>`;
+const searchGhost = document.createElement('div');
+searchGhost.className = 'search-ghost';
+searchGhost.hidden = true;
+const searchGuideV = document.createElement('div');
+searchGuideV.className = 'search-guide search-guide-v';
+searchGuideV.hidden = true;
+const searchGuideH = document.createElement('div');
+searchGuideH.className = 'search-guide search-guide-h';
+searchGuideH.hidden = true;
+document.body.append(searchGhost, searchGuideV, searchGuideH, searchWrap);
+const searchForm = $('.searchbar', searchWrap);
+const searchInput = $('.search-input', searchWrap);
+const searchFrame = $('.search-frame', searchWrap);
+const searchChip = $('.search-chip', searchWrap);
+
+let searchMoving = false;
+let searchCenterPx = null; // いまの中心（px）。ドラッグとゴーストの基準
+let searchDrag = null; // { id, dx, dy, moved }
+let searchPress = null; // 長押し待ち { id, x, y, timer }
+let searchClicks = []; // トリプルクリック判定用の時刻
+let searchSuppressClick = false; // ドラッグ直後の click を数えない
+
+const searchViewport = () => ({ width: innerWidth, height: innerHeight });
+const searchBarSize = () => ({ width: searchWrap.offsetWidth, height: searchWrap.offsetHeight });
+
+function placeSearchBar(center, { snap = false } = {}) {
+  const viewport = searchViewport();
+  let placed = clampSearchCenter(center, viewport, searchBarSize());
+  let snapX = false;
+  let snapY = false;
+  if (snap) {
+    ({ center: placed, snapX, snapY } = snapSearchCenter(placed, viewport));
+    placed = clampSearchCenter(placed, viewport, searchBarSize());
+  }
+  searchCenterPx = placed;
+  searchWrap.style.left = `${placed.x}px`;
+  searchWrap.style.top = `${placed.y}px`;
+  searchWrap.classList.toggle('chip-below', placed.y < 100);
+  searchGuideV.hidden = !(searchMoving && snapX);
+  searchGuideH.hidden = !(searchMoving && snapY);
+  return placed;
+}
+
+/** 表示・文言・位置を設定に合わせる（render とリサイズから呼ぶ）。 */
+function applySearchBar() {
+  const strings = t();
+  searchInput.placeholder = strings.searchPlaceholder;
+  searchInput.setAttribute('aria-label', strings.searchLabel);
+  searchChip.textContent = strings.searchMoving;
+  searchWrap.hidden = !search.shown;
+  if (!search.shown) {
+    if (searchMoving) exitSearchMove(false);
+    return;
+  }
+  placeSearchBar(searchCenterOf(search.pos, searchViewport(), searchBarSize()));
+}
+
+function enterSearchMove() {
+  if (searchMoving || !search.shown) return;
+  searchMoving = true;
+  searchClicks = [];
+  searchInput.blur();
+  // トリプルクリックで全選択されたテキストを解除する
+  window.getSelection()?.removeAllRanges();
+  try { searchInput.setSelectionRange(searchInput.value.length, searchInput.value.length); } catch { /* noop */ }
+  const { width, height } = searchBarSize();
+  searchGhost.style.width = `${width}px`;
+  searchGhost.style.height = `${height}px`;
+  searchGhost.style.left = `${searchCenterPx.x}px`;
+  searchGhost.style.top = `${searchCenterPx.y}px`;
+  searchGhost.hidden = false;
+  searchFrame.hidden = false;
+  searchWrap.classList.add('moving');
+}
+
+function exitSearchMove(savePosition = true) {
+  if (!searchMoving) return;
+  searchMoving = false;
+  searchDrag = null;
+  searchClicks = [];
+  searchFrame.hidden = true;
+  searchGhost.hidden = true;
+  searchGuideV.hidden = true;
+  searchGuideH.hidden = true;
+  searchWrap.classList.remove('moving');
+  if (savePosition) save();
+  // フォーカスは戻さない（スマホでキーボードが開くのを避ける）
+}
+
+function startSearchDrag(event) {
+  searchDrag = {
+    id: event.pointerId,
+    dx: event.clientX - searchCenterPx.x,
+    dy: event.clientY - searchCenterPx.y,
+    moved: 0,
+  };
+  try { searchWrap.setPointerCapture(event.pointerId); } catch { /* noop */ }
+}
+
+searchWrap.addEventListener('pointerdown', event => {
+  if (event.button !== 0 && event.pointerType === 'mouse') return;
+  if (searchMoving) {
+    event.preventDefault(); // 入力へのフォーカス・選択を止め、バー全体をドラッグ面に
+    startSearchDrag(event);
+    return;
+  }
+  if (event.pointerType === 'touch') {
+    clearTimeout(searchPress?.timer);
+    const press = { id: event.pointerId, x: event.clientX, y: event.clientY, timer: 0 };
+    press.timer = setTimeout(() => {
+      if (searchPress !== press) return;
+      searchPress = null;
+      enterSearchMove();
+      startSearchDrag({ pointerId: press.id, clientX: press.x, clientY: press.y });
+    }, 500);
+    searchPress = press;
+  }
+});
+searchWrap.addEventListener('pointermove', event => {
+  if (searchPress && event.pointerId === searchPress.id
+    && Math.hypot(event.clientX - searchPress.x, event.clientY - searchPress.y) > 10) {
+    clearTimeout(searchPress.timer);
+    searchPress = null;
+  }
+  if (!searchDrag || event.pointerId !== searchDrag.id) return;
+  const center = { x: event.clientX - searchDrag.dx, y: event.clientY - searchDrag.dy };
+  searchDrag.moved = Math.max(searchDrag.moved,
+    Math.hypot(center.x - searchCenterPx.x, center.y - searchCenterPx.y));
+  const placed = placeSearchBar(center, { snap: true });
+  search.pos = searchRatioOf(placed, searchViewport()); // 保存は離した時点
+});
+const endSearchPointer = event => {
+  if (searchPress && event.pointerId === searchPress.id) {
+    clearTimeout(searchPress.timer);
+    searchPress = null;
+  }
+  if (!searchDrag || event.pointerId !== searchDrag.id) return;
+  if (searchDrag.moved > 6) searchSuppressClick = true;
+  searchDrag = null;
+  save(); // 離した時点で位置を保存
+};
+searchWrap.addEventListener('pointerup', endSearchPointer);
+searchWrap.addEventListener('pointercancel', endSearchPointer);
+searchWrap.addEventListener('click', event => {
+  if (searchSuppressClick) { searchSuppressClick = false; return; }
+  // 開始はブラウザのトリプルクリック判定（detail === 3）だけ。手動で
+  // 数えると直前のフォーカスクリックまで数えて、2回目で入って
+  // 3回目で抜けてしまう。終了は移動中の3クリック（detail は
+  // 4,5,6 と続くことがある）か、間を置いた新しいトリプルクリック。
+  if (!searchMoving) {
+    if (event.detail === 3) enterSearchMove();
+    return;
+  }
+  const now = event.timeStamp;
+  searchClicks = [...searchClicks.filter(at => now - at <= 700), now];
+  if (searchClicks.length >= 3 || event.detail === 3) exitSearchMove();
+});
+searchWrap.addEventListener('contextmenu', event => event.preventDefault());
+// 移動モード中にバーの外を押したら終了。絵の上ならその押下で時刻を
+// 動かさない（終了だけに使う）。≡ など他のUIはそのまま効く。
+document.addEventListener('pointerdown', event => {
+  if (!searchMoving || searchWrap.contains(event.target)) return;
+  exitSearchMove();
+  if (event.target.closest?.('.card')) {
+    event.stopPropagation();
+    event.preventDefault();
+  }
+}, { capture: true });
+searchForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const url = searchTargetUrl(searchInput.value, search.engine);
+  if (url) location.assign(url);
+});
+addEventListener('resize', applySearchBar);
+
+/** スタート画面として開いたとき、すぐ打てるようにする（PC・広い画面だけ）。 */
+function focusSearchBar() {
+  if (!search.shown) return;
+  if (!matchMedia('(pointer: fine)').matches || innerWidth < 720) return;
+  searchInput.focus({ preventScroll: true });
+}
 
 // ── Sheets: the ≡ menu (details, week, place, display) and places ──
 
@@ -434,6 +647,23 @@ function fillMenu(el) {
       </div>
       ${auto ? `<p class="sheet-note auto-note">${esc(strings.autoSwitching)}</p>` : ''}
     </section>
+    <section class="sheet-section">
+      <h3 class="sheet-heading">${esc(strings.searchBar)}</h3>
+      <div class="toggle-row toggle-row-search">
+        <span class="toggle-label">${esc(strings.searchShow)}</span>
+        <button type="button" class="toggle" data-action="search-shown" data-value="on" aria-pressed="${search.shown}">${esc(strings.searchOn)}</button>
+        <button type="button" class="toggle" data-action="search-shown" data-value="off" aria-pressed="${!search.shown}">${esc(strings.searchOff)}</button>
+      </div>
+      <div class="toggle-row toggle-row-search">
+        <span class="toggle-label">${esc(strings.searchEngine)}</span>
+        ${SEARCH_ENGINES.map(engine => `<button type="button" class="toggle" data-action="search-engine" data-engine="${engine.id}" aria-pressed="${search.engine === engine.id}" ${search.shown ? '' : 'disabled'}>${esc(engine.label)}</button>`).join('')}
+      </div>
+      <div class="toggle-row toggle-row-search">
+        <span class="toggle-label">${esc(strings.searchPosition)}</span>
+        <button type="button" class="toggle" data-action="search-reset" ${search.shown ? '' : 'disabled'}>${esc(strings.searchResetPosition)}</button>
+      </div>
+      <p class="sheet-note">${esc(strings.searchNote)}</p>
+    </section>
     ${notes.map(note => `<p class="sheet-note">${esc(note)}</p>`).join('')}
     <p class="sheet-note">${esc(strings.credit)}</p>`;
 }
@@ -471,6 +701,19 @@ function openMenu() {
       void load();
     }
     else if (action.dataset.action === 'refresh') void load(true);
+    else if (action.dataset.action === 'search-shown') {
+      search = { ...search, shown: action.dataset.value === 'on' };
+      save();
+      render();
+    } else if (action.dataset.action === 'search-engine') {
+      search = { ...search, engine: action.dataset.engine };
+      save();
+      render();
+    } else if (action.dataset.action === 'search-reset') {
+      search = { ...search, pos: null };
+      save();
+      render();
+    }
   });
 }
 
@@ -628,5 +871,6 @@ async function enrichSavedPlaces() {
 }
 
 render();
+focusSearchBar();
 void load();
 void enrichSavedPlaces();

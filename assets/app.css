@@ -111,6 +111,10 @@ body.no-forecast .stage > * { visibility: hidden; }
 }
 .toggle:hover, .toggle:focus-visible { outline: none; border-color: var(--ink-3); }
 .toggle[aria-pressed="true"] { background: var(--fill-2); font-weight: 700; }
+.toggle:disabled { opacity: .38; cursor: default; }
+.toggle:disabled:hover { border-color: var(--line); }
+.toggle-row-search { margin-top: 10px; }
+.toggle-row-search .toggle-label { min-width: 76px; }
 .find { width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--fill-2); font-size: 15px; outline: none; color: var(--ink); }
 .find::placeholder { color: var(--ink-4); }
 .place-list { list-style: none; margin: 8px 0 0; padding: 0; }
@@ -143,4 +147,74 @@ button.week-row:hover, button.week-row:focus-visible { background: var(--fill-2)
 @media (orientation: landscape) and (max-height: 500px) {
   .source-line { font-size: 12px; }
   .menu-btn { height: 32px; }
+}
+
+/* ── 検索バー（案4: 枠・影なし、面1枚） ──
+   位置は中心の画面比率で保存し、left/top は src/app.js が置く。
+   幅は画面比上限つき: 狭いPCウィンドウでは地名・気温と衝突しない。 */
+.search-wrap {
+  position: fixed; z-index: 5; left: 50%; top: 48px;
+  width: min(560px, calc(100vw - 28px)); height: 48px;
+  transform: translate(-50%, -50%);
+  -webkit-touch-callout: none; touch-action: manipulation;
+}
+@media (min-width: 641px) and (max-width: 1100px) {
+  .search-wrap { width: min(560px, 44vw); }
+}
+@media (max-width: 640px) {
+  .search-wrap { height: 44px; }
+}
+.searchbar {
+  display: flex; align-items: center; gap: 10px; height: 100%;
+  padding: 0 16px; border-radius: 10px;
+  background: rgba(26, 34, 51, .59); color: var(--ink);
+  transition: background .15s ease;
+}
+.searchbar:focus-within { background: rgba(26, 34, 51, .85); }
+.searchbar svg { color: var(--ink-2); }
+.search-input {
+  flex: 1; min-width: 0; border: 0; outline: none; background: transparent;
+  font-size: 16px; color: var(--ink); padding: 0;
+  -webkit-touch-callout: none;
+}
+.search-input::placeholder { color: var(--ink-3); }
+.search-wrap.moving { cursor: move; touch-action: none; }
+.search-wrap.moving .searchbar { background: rgba(26, 34, 51, .85); }
+.search-wrap.moving .search-input { pointer-events: none; }
+
+/* 移動モードの飾り（移動中だけ）: 破線枠＋四隅ハンドル＋チップ */
+.search-frame {
+  position: absolute; inset: -8px; pointer-events: none;
+  border: 1.5px dashed rgba(244, 241, 232, .8); border-radius: 14px;
+}
+.search-frame i {
+  position: absolute; width: 10px; height: 10px; border-radius: 2px;
+  background: var(--surface); border: 1.5px solid rgba(244, 241, 232, .8);
+}
+.search-frame i:nth-child(1) { left: -6px; top: -6px; }
+.search-frame i:nth-child(2) { right: -6px; top: -6px; }
+.search-frame i:nth-child(3) { left: -6px; bottom: -6px; }
+.search-frame i:nth-child(4) { right: -6px; bottom: -6px; }
+.search-chip {
+  position: absolute; left: 50%; top: -38px; transform: translateX(-50%);
+  padding: 4px 12px; border-radius: 999px; white-space: nowrap;
+  background: rgba(26, 34, 51, .9); color: var(--ink); font-size: 12px; line-height: 1.4;
+}
+.search-wrap.chip-below .search-chip { top: auto; bottom: -38px; }
+.search-ghost {
+  position: fixed; z-index: 4; pointer-events: none;
+  border: 1.5px dashed rgba(244, 241, 232, .35); border-radius: 10px;
+  transform: translate(-50%, -50%);
+}
+.search-guide { position: fixed; z-index: 4; pointer-events: none; }
+.search-guide-v {
+  top: 0; bottom: 0; left: 50%; width: 0;
+  border-left: 1px dashed rgba(244, 241, 232, .45);
+}
+.search-guide-h {
+  left: 0; right: 0; top: 50%; height: 0;
+  border-top: 1px dashed rgba(244, 241, 232, .45);
+}
+@media (prefers-reduced-motion: reduce) {
+  .searchbar { transition: none; }
 }
