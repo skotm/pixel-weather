@@ -66,7 +66,8 @@ function paint({ h, t, rainT, flash, bolt, invert }) {
 // The temperature strip in the ground under the land (scene.js
 // temperatureStrip): bars an hour, and the sun or moon riding over the
 // hour on screen. Its base sits 38 cells above the foot, leaving room
-// under it for the axis labels and the source line (card.js).
+// under it for the axis labels and the source line (card.js), plus
+// footExtra cells where a home bar overlaps the foot (a PWA).
 function drawStrip(px, P, h, invert) {
   const { rows } = size;
   const inks = P.mix.map(v => pack(v));
@@ -74,7 +75,7 @@ function drawStrip(px, P, h, invert) {
   const put = (x, y, k) => {
     if (x >= 0 && x < CW && y >= 0 && y < rows) px[y * CW + x] = ink(k);
   };
-  const base = rows - 38;
+  const base = rows - 38 - (size.footExtra ?? 0);
   const { bars, thumb } = temperatureStrip(day, h);
   for (const bar of bars) {
     for (let j = 0; j < bar.height; j++) {

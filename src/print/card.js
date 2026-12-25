@@ -93,18 +93,21 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
   let drawn = '', inked = '', said = '';
 
   function measure() {
-    const w = stage.clientWidth;
+    const w = stage.clientWidth, h = stage.clientHeight;
     // In a PWA the picture runs under the home bar; the strip and the
-    // source line must not. The scene ends a safe-area short of the
-    // bottom and the stage's darkest ink fills the rest.
+    // source line must not. The scene still fills the whole height —
+    // ending it short left a visible band — but the strip sits a
+    // safe-area higher, with dark ground under it (painter.js).
     const safeBottom = parseFloat(getComputedStyle(stage).getPropertyValue('--safe-bottom')) || 0;
-    const h = Math.max(0, stage.clientHeight - safeBottom);
+    const hSafe = Math.max(0, h - safeBottom);
     // As big as the composition fits, or bigger, so the scene never has to be wider than it's drawn.
-    cell = Math.max(Math.min(w / CARD, h / (LAND + FOOT)), w / WIDEST);
+    cell = Math.max(Math.min(w / CARD, hSafe / (LAND + FOOT)), w / WIDEST);
     if (!cell) return;
     const cells = Math.min(WIDEST, Math.max(CARD, Math.ceil(w / cell - 0.01)));
     // Height to spare is more sky.
-    const tall = h / cell, foot = Math.max(FOOT, Math.min(FOOT_PX / cell, tall - LAND));
+    const footExtra = Math.round(safeBottom / cell);
+    const tall = h / cell, tallSafe = hSafe / cell;
+    const foot = Math.max(FOOT, Math.min(FOOT_PX / cell, tallSafe - LAND)) + footExtra;
     const up = Math.max(0, Math.floor(tall - LAND - foot)), rows = Math.ceil(Math.max(up + LAND, tall));
     drawn = '';
     // A whole number of device pixels to a cell: the print then goes up
@@ -113,7 +116,7 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     // phone's size that is 4 where it was 4.27, and the dither reads
     // the same.
     scale = Math.max(1, Math.round(cell * Math.min(4, devicePixelRatio || 1)));
-    painter.postMessage({ size: { cells, rows, up, cell, scale } });
+    painter.postMessage({ size: { cells, rows, up, cell, scale, footExtra } });
     stage.style.setProperty('--card-foot', `${(up + LAND) * cell}px`);
     stage.style.setProperty('--cell', `${cell}px`);
     // The strip's base and where its first bar stands, for the axis labels.
