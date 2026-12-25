@@ -30,7 +30,7 @@ import {
   pictureTemps,
 } from './openmeteo.js';
 import {
-  dayName, languageOf, reportLabel, stringsOf, windDirectionEn, windTextEn,
+  dateLabel, dayName, languageOf, reportLabel, stringsOf, windDirectionEn, windTextEn,
 } from './i18n.js';
 import {
   PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace, weatherSourceOf,
@@ -243,6 +243,12 @@ function render() {
     const temps = picked.temps.map(temp => temp ?? known);
     picture = hourly.map((entry, i) => pictureHour(entry, { toTemp, lang, tempC: temps[i] }));
   }
+  // 絵の2行目は「日付と曜日・天気の言葉」。日付は見ている日に連動する。
+  const dateText = dateLabel(date, lang);
+  picture = picture.map(entry => ({
+    ...entry,
+    label: dateText ? `${dateText}${lang === 'en' ? ' · ' : '・'}${entry.label}` : entry.label,
+  }));
   const sun = data.point ? sunTimes(date, data.point.lat, data.point.lon) : null;
   const previousDate = shiftDate(date, -1);
   const omShown = auto ?? (isOm() ? data : null);

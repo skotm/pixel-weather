@@ -7,7 +7,7 @@ import { PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace } fr
 import { dayNameJa, nowJst, temperature, unitsOf, weekdayJa } from '../src/units.js';
 import { sunTimes } from '../src/sun.js';
 import { weekHtml } from '../src/ui/rows.js';
-import { dayName, languageOf, reportLabel, stringsOf } from '../src/i18n.js';
+import { dateLabel, dayName, languageOf, reportLabel, stringsOf } from '../src/i18n.js';
 import { temperatureStrip, stripRise } from '../src/print/scene.js';
 import { createDay, createScene, paletteAt, widen, CW, SH } from '../src/print/scene.js';
 import { inkIcon, pixelIcon, pixelIconSize, iconGrid, colourOf, ICON_NAMES, GRID } from '../src/ui/pixel-icons.js';
@@ -97,6 +97,8 @@ test('language: saved wins, else the device language', () => {
   assert.equal(dayName('2026-12-27', '2026-12-24', 'en'), 'Dec 27 (Sun)');
   assert.equal(reportLabel('2026-12-24T17:00:00+09:00', 'ja'), '12月24日17時');
   assert.equal(reportLabel('2026-12-24T17:00:00+09:00', 'en'), 'Dec 24, 17:00');
+  assert.equal(dateLabel('2026-12-25', 'ja'), '12月25日（金）');
+  assert.equal(dateLabel('2026-12-25', 'en'), 'Fri, Dec 25');
   assert.match(stringsOf('ja').sourceTempOm, /Open-Meteo/);
   assert.match(stringsOf('en').sourceForecast('Dec 24, 17:00'), /Forecast: JMA Dec 24, 17:00/);
 });

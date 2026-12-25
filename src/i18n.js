@@ -38,6 +38,15 @@ export function dayName(date, today, lang) {
   return `${m}/${d}（${weekdayName(date, lang)}）`;
 }
 
+/** 絵の2行目の日付と曜日: 12月25日（金） / Fri, Dec 25。 */
+export function dateLabel(date, lang) {
+  const [, m, d] = String(date).split('-').map(Number);
+  if (!m || !d) return '';
+  return lang === 'en'
+    ? `${weekdayName(date, lang)}, ${MONTHS_EN[m - 1]} ${d}`
+    : `${m}月${d}日（${weekdayName(date, lang)}）`;
+}
+
 /** 発表時刻の表示: 12月24日17時 / Dec 24, 17:00。 */
 export function reportLabel(iso, lang) {
   if (!iso) return '';
