@@ -347,7 +347,14 @@ let searchPress = null; // 長押し待ち { id, x, y, timer }
 let searchClicks = []; // トリプルクリック判定用の時刻
 let searchSuppressClick = false; // ドラッグ直後の click を数えない
 
-const searchViewport = () => ({ width: innerWidth, height: innerHeight });
+const searchViewport = () => {
+  const style = getComputedStyle(document.documentElement);
+  const px = name => parseFloat(style.getPropertyValue(name)) || 0;
+  return {
+    width: innerWidth, height: innerHeight,
+    safeTop: px('--safe-top'), safeBottom: px('--safe-bottom'),
+  };
+};
 const searchBarSize = () => ({ width: searchWrap.offsetWidth, height: searchWrap.offsetHeight });
 
 function placeSearchBar(center, { snap = false } = {}) {

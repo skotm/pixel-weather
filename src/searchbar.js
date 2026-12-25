@@ -85,18 +85,24 @@ const EDGE_BOTTOM = 56;
 
 const clamp = (value, lo, hi) => Math.min(Math.max(lo, hi), Math.max(lo, value));
 
-/** 初期位置の中心（px）。横・広い画面は上部中央、狭い縦画面は地名・気温の下。 */
+/** 初期位置の中心（px）。横・広い画面は上部中央、狭い縦画面は地名・気温の下。
+ *  PWA では地名・気温が safe-area の分だけ下がるので、初期位置も合わせる。 */
 export function defaultSearchCenter(viewport) {
   const { width, height } = viewport;
   const narrow = width <= 640;
-  return { x: width / 2, y: Math.min(narrow ? 132 : 48, height / 2) };
+  const y = (narrow ? 132 : 48) + (viewport.safeTop ?? 0);
+  return { x: width / 2, y: Math.min(y, height / 2) };
 }
 
 /** バー全体が画面内に収まる範囲へ中心を丸める（px）。 */
 export function clampSearchCenter(center, viewport, bar) {
   return {
     x: clamp(center.x, EDGE_X + bar.width / 2, viewport.width - EDGE_X - bar.width / 2),
-    y: clamp(center.y, EDGE_TOP + bar.height / 2, viewport.height - EDGE_BOTTOM - bar.height / 2),
+    y: clamp(
+      center.y,
+      EDGE_TOP + (viewport.safeTop ?? 0) + bar.height / 2,
+      viewport.height - EDGE_BOTTOM - (viewport.safeBottom ?? 0) - bar.height / 2,
+    ),
   };
 }
 

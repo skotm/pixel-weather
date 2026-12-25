@@ -93,7 +93,12 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
   let drawn = '', inked = '', said = '';
 
   function measure() {
-    const w = stage.clientWidth, h = stage.clientHeight;
+    const w = stage.clientWidth;
+    // In a PWA the picture runs under the home bar; the strip and the
+    // source line must not. The scene ends a safe-area short of the
+    // bottom and the stage's darkest ink fills the rest.
+    const safeBottom = parseFloat(getComputedStyle(stage).getPropertyValue('--safe-bottom')) || 0;
+    const h = Math.max(0, stage.clientHeight - safeBottom);
     // As big as the composition fits, or bigger, so the scene never has to be wider than it's drawn.
     cell = Math.max(Math.min(w / CARD, h / (LAND + FOOT)), w / WIDEST);
     if (!cell) return;

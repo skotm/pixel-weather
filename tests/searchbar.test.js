@@ -91,6 +91,11 @@ test('検索バーの位置: 初期位置・比率の保存と復元・画面端
   // 画面端: バー全体が収まる範囲（下は出典行・≡と重ならない）
   assert.deepEqual(clampSearchCenter({ x: -100, y: -100 }, pc, barPc), { x: 294, y: 32 });
   assert.deepEqual(clampSearchCenter({ x: 9999, y: 9999 }, pc, barPc), { x: 1306, y: 820 });
+  // PWA: safe-area の分だけ初期位置と上下の制限が内側へ寄る
+  const pwa = { ...phone, safeTop: 59, safeBottom: 34 };
+  assert.deepEqual(defaultSearchCenter(pwa), { x: 196.5, y: 191 });
+  assert.deepEqual(clampSearchCenter({ x: 196.5, y: -100 }, pwa, barPhone), { x: 196.5, y: 89 });
+  assert.deepEqual(clampSearchCenter({ x: 196.5, y: 9999 }, pwa, barPhone), { x: 196.5, y: 740 });
   // 中央吸着
   const snapped = snapSearchCenter({ x: 806, y: 446 }, pc);
   assert.deepEqual(snapped, { center: { x: 800, y: 450 }, snapX: true, snapY: true });
