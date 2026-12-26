@@ -18,7 +18,9 @@ function runtimeFiles(dir = '') {
     const path = dir ? `${dir}/${entry.name}` : entry.name;
     if (entry.isDirectory()) {
       if (!['tests'].includes(entry.name)) out.push(...runtimeFiles(path));
-    } else if (/\.(html|css|js|svg|webmanifest|woff2|png)$/.test(entry.name)
+    } else if ((/\.(html|css|js|svg|webmanifest|woff2|png)$/.test(entry.name)
+      // ライセンス全文も ≡シートから開くのでシェルの一部
+      || entry.name === 'LICENSE' || entry.name.endsWith('.txt'))
       && entry.name !== 'sw.js') {
       out.push(path);
     }

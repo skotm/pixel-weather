@@ -30,7 +30,7 @@ import {
   pictureTemps,
 } from './openmeteo.js';
 import {
-  dateLabel, dayName, languageOf, reportLabel, stringsOf, windDirectionEn, windTextEn,
+  CREDITS, dateLabel, dayName, languageOf, reportLabel, stringsOf, windDirectionEn, windTextEn,
 } from './i18n.js';
 import {
   PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace, weatherSourceOf,
@@ -678,7 +678,20 @@ function fillMenu(el) {
       <p class="sheet-note">${esc(strings.searchNote)}</p>
     </section>
     ${notes.map(note => `<p class="sheet-note">${esc(note)}</p>`).join('')}
-    <p class="sheet-note">${esc(strings.credit)}</p>`;
+    <section class="sheet-section">
+      <h3 class="sheet-heading">${esc(strings.credits)}</h3>
+      <ul class="credit-list">${CREDITS.map(credit => {
+        const [name, license] = strings.creditLabels[credit.id];
+        const licenseHtml = credit.licenseHref
+          ? `<a class="credit-license" href="${esc(credit.licenseHref)}" target="_blank" rel="noopener noreferrer">${esc(license)}</a>`
+          : `<span class="credit-license">${esc(license)}</span>`;
+        return `<li class="credit-row">
+          <a class="credit-name" href="${esc(credit.href)}" target="_blank" rel="noopener noreferrer">${esc(name)}<span aria-hidden="true"> ↗</span></a>
+          ${licenseHtml}
+        </li>`;
+      }).join('')}</ul>
+      <p class="sheet-note">${esc(strings.creditsNote)}</p>
+    </section>`;
 }
 
 function openMenu() {

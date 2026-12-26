@@ -134,17 +134,23 @@ export const STRINGS = {
       tempSource === 'open-meteo'
         ? '気温バーと大きな気温数字は Open-Meteo の時間別予報（代表地点）です。地域時系列予報の範囲内では、天気・降水確率（府県予報の6時間値）・風・週間予報は気象庁のもので、気温の数字が気象庁の代表地点気温とずれることがあります。'
         : 'Open-Meteo の気温を取得できなかったため、気温バーと大きな気温数字は気象庁の気温を表示しています（地域時系列予報の範囲は3時間ごと、日別表示の日は最高気温）。降水確率は府県予報の6時間値、無い日は週間予報の日別値です。',
-      'Open-Meteo の無料APIは非商用のみで、データは CC BY 4.0（出典表示で利用可）です。気象庁のコンテンツは公共データ利用規約に基づいて利用しています。',
     ],
     notesOm: ({ pointName }) => [
       `予報：Open-Meteo（区域の代表地点${pointName ? `・${pointName}` : ''}の時間別予報、7日分）。天気・気温・降水確率・風・週間予報はすべて Open-Meteo のもので、気象庁の予報ではありません。地点名は気象庁の一次細分区域名のままです。`,
-      'Open-Meteo の無料APIは非商用のみで、データは CC BY 4.0（出典表示で利用可）です。',
     ],
     notesAuto: ({ pointName }) => [
       `いま見ている時刻は気象庁の地域時系列予報（3時間ごと、約30時間分）の範囲外のため、Open-Meteo 表示に自動で切り替わっています。天気・気温・降水確率・風・週間予報はすべて Open-Meteo（区域の代表地点${pointName ? `・${pointName}` : ''}の時間別予報）のもので、気象庁の予報ではありません。範囲内の時刻に戻ると気象庁表示に戻ります。設定の「天気のソース」は気象庁のままです。`,
-      'Open-Meteo の無料APIは非商用のみで、データは CC BY 4.0（出典表示で利用可）です。',
     ],
-    credit: '絵：chatcn「Pixel weather」（Aaditya Chowdhury）。アプリのコードはGPL-3.0、絵はchatcn Licenseです（リポジトリのREADME参照）。',
+    credits: '出典・ライセンス',
+    creditsNote: 'Open-Meteoの無料APIは非商用のみです。気象庁のコンテンツは公共データ利用規約に基づいて利用しています。',
+    creditLabels: {
+      app: ['このアプリ（GitHub）', 'GPL-3.0（全文）'],
+      picture: ['絵：chatcn「Pixel weather」（Aaditya Chowdhury）', 'chatcn License（全文）'],
+      code: ['コード原案：atmos-weather-app', 'GPL-3.0'],
+      jma: ['天気データ：気象庁', '公共データ利用規約'],
+      openMeteo: ['天気データ：Open-Meteo', 'CC BY 4.0'],
+      font: ['フォント：PixelMplus12（itouhiro）', 'M+ FONT LICENSE（全文）'],
+    },
   },
   en: {
     menu: 'Details, weekly forecast, place and display settings',
@@ -224,21 +230,42 @@ export const STRINGS = {
       tempSource === 'open-meteo'
         ? 'The temperature bars and the big temperature are Open-Meteo hourly forecasts for the representative point. Within the regional time-series range, the weather, chance of rain (6-hour values from the prefectural forecast), wind and weekly forecast are the JMA\'s, so the temperature may differ from the JMA representative-point value.'
         : 'Open-Meteo temperatures could not be fetched, so the bars and the big temperature show JMA temperatures (every 3 hours within the time-series range, the day\'s high on daily days). The chance of rain is the 6-hour value from the prefectural forecast, or the weekly daily value where there is none.',
-      'The Open-Meteo free API is for non-commercial use; its data is CC BY 4.0 with attribution. JMA content is used under its public data terms.',
     ],
     notesOm: () => [
       'Forecast: Open-Meteo (hourly, 7 days, for the area\'s representative point). The weather, temperature, chance of rain, wind and weekly forecast are all Open-Meteo\'s, not the JMA\'s. The place name is still the JMA primary forecast area.',
-      'The Open-Meteo free API is for non-commercial use; its data is CC BY 4.0 with attribution.',
     ],
     notesAuto: () => [
       'The hour on screen is outside the JMA regional time-series forecast (every 3 hours, about 30 hours), so the display has switched to Open-Meteo automatically. The weather, temperature, chance of rain, wind and weekly forecast are all Open-Meteo\'s (hourly, for the area\'s representative point), not the JMA\'s. Drag back inside the range to return to the JMA display; the weather source setting stays on JMA.',
-      'The Open-Meteo free API is for non-commercial use; its data is CC BY 4.0 with attribution.',
     ],
-    credit: 'Picture: chatcn "Pixel weather" (Aaditya Chowdhury). The app code is GPL-3.0; the picture is under the chatcn License (see the repository README).',
+    credits: 'Credits & licenses',
+    creditsNote: 'The Open-Meteo free API is for non-commercial use. JMA content is used under its public data terms.',
+    creditLabels: {
+      app: ['This app (GitHub)', 'GPL-3.0 (full text)'],
+      picture: ['Picture: chatcn "Pixel weather" (Aaditya Chowdhury)', 'chatcn License (full text)'],
+      code: ['Original code: atmos-weather-app', 'GPL-3.0'],
+      jma: ['Weather data: JMA', 'Public data terms'],
+      openMeteo: ['Weather data: Open-Meteo', 'CC BY 4.0'],
+      font: ['Font: PixelMplus12 (itouhiro)', 'M+ FONT LICENSE (full text)'],
+    },
   },
 };
 
 export const stringsOf = lang => STRINGS[lang === 'en' ? 'en' : 'ja'];
+
+/**
+ * ≡シート「出典・ライセンス」のリンク先。名前側は出典元、右側は
+ * ライセンス・規約。ライセンス全文は同一オリジンの相対パスで
+ * （PagesでもPWAでもそのまま開け、SWにプリキャッシュしてある）、
+ * 出典元と外部の規約は https。表示名は STRINGS の creditLabels。
+ */
+export const CREDITS = [
+  { id: 'app', href: 'https://github.com/skotm/pixel-weather', licenseHref: './LICENSE' },
+  { id: 'picture', href: 'https://chatcn.dev/docs/components/pixel-weather', licenseHref: './src/print/LICENSE' },
+  { id: 'code', href: 'https://github.com/samsaraserenade/atmos-weather-app', licenseHref: null },
+  { id: 'jma', href: 'https://www.jma.go.jp/', licenseHref: 'https://www.jma.go.jp/jma/kishou/info/coment.html' },
+  { id: 'openMeteo', href: 'https://open-meteo.com/', licenseHref: 'https://open-meteo.com/en/terms' },
+  { id: 'font', href: 'https://itouhiro.hatenablog.com/entry/20130602/font', licenseHref: './assets/fonts/LICENSE.txt' },
+];
 
 /** VPFD の風向（北・北東…）を英語に。未知の語はそのまま。 */
 const WIND_EN = {

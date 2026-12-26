@@ -9,7 +9,7 @@
 // worker precaches the whole shell under the new name, takes over, and
 // the page reloads once (see index.html), so old JS never runs against
 // new HTML for more than that moment.
-const VERSION = 'v11';
+const VERSION = 'v12';
 const CACHE = `pixel-weather-${VERSION}`;
 
 // Everything the shell needs, relative to this file so a subpath
@@ -20,6 +20,11 @@ const PRECACHE = [
   './index.html',
   './manifest.webmanifest',
   './icon.svg',
+  // ライセンス全文（≡シート「出典・ライセンス」から開く。合計約39KBで、
+  // オフラインでも読めるようにシェルと一緒に持つ）
+  './LICENSE',
+  './src/print/LICENSE',
+  './assets/fonts/LICENSE.txt',
   './assets/app.css',
   './assets/fonts.css',
   './assets/fonts/pixelmplus12-regular-base.woff2',
