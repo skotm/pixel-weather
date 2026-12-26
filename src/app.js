@@ -71,14 +71,20 @@ addEventListener('resize', iconSize);
 // Re-measure on every event that can change it, and once more a
 // beat later, since some of them report the old height first.
 let appHeight = 0;
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches
+  || matchMedia('(display-mode: fullscreen)').matches
+  || navigator.standalone === true;
 function syncAppHeight() {
   const height = appHeightOf({
-    standalone: matchMedia('(display-mode: standalone)').matches
-      || matchMedia('(display-mode: fullscreen)').matches
-      || navigator.standalone === true,
+    standalone: isStandalone(),
     innerWidth, innerHeight,
     visualHeight: visualViewport?.height ?? 0,
     screenWidth: screen.width, screenHeight: screen.height,
+    // The raw inset: nonzero only while the picture runs under the
+    // status bar (src/viewport.js). --safe-top itself has a 11px
+    // floor in standalone for the top band (assets/app.css).
+    safeTop: parseFloat(getComputedStyle(document.documentElement)
+      .getPropertyValue('--safe-top-raw')) || 0,
   });
   if (!height || height === appHeight) return;
   appHeight = height;
@@ -451,7 +457,11 @@ const searchViewport = () => {
   const px = name => parseFloat(style.getPropertyValue(name)) || 0;
   return {
     width: innerWidth, height: appHeight || innerHeight,
-    safeTop: px('--safe-top'), safeBottom: px('--safe-bottom'),
+    // --safe-top is max(raw, 11px) in standalone (the top band,
+    // assets/app.css), which parseFloat cannot read back; take the
+    // raw inset and the same 11px floor here.
+    safeTop: Math.max(px('--safe-top-raw'), isStandalone() ? 11 : 0),
+    safeBottom: px('--safe-bottom'),
   };
 };
 const searchBarSize = () => ({ width: searchWrap.offsetWidth, height: searchWrap.offsetHeight });

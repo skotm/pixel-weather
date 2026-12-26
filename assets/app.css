@@ -14,10 +14,16 @@
   --ground: #101623;
   --surface: #1a2233;
   --bad: #ff9d8a;
-  /* PWA（viewport-fit=cover）では絵がステータスバー・ホームバーの下まで
-     広がる。文字とバー帯だけ safe-area の内側へ寄せる（card.js が
-     --safe-bottom を読んで絵の下端もその分上げる）。 */
-  --safe-top: env(safe-area-inset-top, 0px);
+  /* PWA（viewport-fit=cover）では絵がホームバーの下まで広がる。
+     文字とバー帯だけ safe-area の内側へ寄せる（card.js が
+     --safe-bottom を読んで絵の下端もその分上げる）。上は
+     status-bar-style: default でステータスバーの下から画面が始まり
+     inset は 0 になるが、追加し直す前の既存インストール
+     （black-translucent のまま）では絵がステータスバーの下まで
+     広がるので、raw の値をそのまま使う。--safe-top-raw は
+     src/viewport.js の高さ判定用（絵がステータスバーの下にあるか）。 */
+  --safe-top-raw: env(safe-area-inset-top, 0px);
+  --safe-top: var(--safe-top-raw);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
@@ -33,6 +39,29 @@ html, body { height: 100%; margin: 0; }
    the picture's ground running on, not as a band of another colour. */
 html, body { background: var(--ink-0-px, var(--ground)); }
 body { overflow: hidden; }
+
+/* ── 上端の帯（インストール済みPWAだけ） ──
+   iOS 26以降、ホーム画面のPWAには Liquid Glass のスクロール
+   エッジ効果で上部にぼかしが重なり、safe-area の下まで伸びて
+   地名や気温がにじむ。WebKit は上端中央のヒットテストで固定・
+   全幅・不透明・10px超の要素を見つけると、その色でステータス
+   バー周りを塗ってぼかしをやめる（status-bar-style が
+   black-translucent でないことも条件。index.html）。
+   帯は最小限の11px、色は絵の空の最上部の色（--sky-top-px、
+   card.js が時刻・天気に合わせて :root へ置く）なので、ステータス
+   バー周りも帯も空の続きに見えて境目が目立たない。
+   pointer-events: none にするとヒットテストから外れるので付けない。
+   backdrop-filter も条件を壊すので付けない。ブラウザタブでは
+   ぼかし自体が無いので出さない。 */
+.top-edge { display: none; }
+@media (display-mode: standalone), (display-mode: fullscreen) {
+  :root { --safe-top: max(var(--safe-top-raw), 11px); }
+  .top-edge {
+    display: block; position: fixed; z-index: 6;
+    top: 0; left: 0; right: 0; height: 11px;
+    background-color: var(--sky-top-px, var(--sky-px, var(--ground)));
+  }
+}
 button, input, select { font: inherit; color: inherit; }
 svg { display: block; flex-shrink: 0; }
 [hidden] { display: none !important; }

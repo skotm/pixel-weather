@@ -7,14 +7,33 @@ import { appHeightOf } from '../src/viewport.js';
 
 test('a standalone window filling the screen takes the screen height', () => {
   // The reported case: the viewport says 750 on an 852-tall screen.
+  // The picture runs under the status bar (safeTop nonzero), so the
+  // screen's long side is the height it should fill.
   assert.equal(appHeightOf({
     standalone: true, innerWidth: 393, innerHeight: 750,
-    visualHeight: 750, screenWidth: 393, screenHeight: 852,
+    visualHeight: 750, screenWidth: 393, screenHeight: 852, safeTop: 59,
   }), 852);
   // Landscape: width is the screen's long side, height its short side.
   assert.equal(appHeightOf({
     standalone: true, innerWidth: 852, innerHeight: 350,
     visualHeight: 350, screenWidth: 393, screenHeight: 852,
+  }), 393);
+});
+
+test('a reserved status bar is not filled by taking the screen height', () => {
+  // status-bar-style: default — the web view starts below the status
+  // bar, the top inset is 0, and the window is legitimately shorter
+  // than the screen. Taking the screen height would push the foot
+  // off the bottom.
+  assert.equal(appHeightOf({
+    standalone: true, innerWidth: 393, innerHeight: 793,
+    visualHeight: 793, screenWidth: 393, screenHeight: 852, safeTop: 0,
+  }), 793);
+  // Landscape has no status bar above the window either way, so a
+  // stale short height still takes the screen's short side.
+  assert.equal(appHeightOf({
+    standalone: true, innerWidth: 852, innerHeight: 350,
+    visualHeight: 350, screenWidth: 393, screenHeight: 852, safeTop: 0,
   }), 393);
 });
 

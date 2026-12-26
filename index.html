@@ -11,7 +11,17 @@
 <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<!-- default (not black-translucent): with black-translucent iOS lays
+     the page under the status bar and, since iOS 26, paints its Liquid
+     Glass scroll-edge blur over the top of an installed PWA, reaching
+     well below the safe area and smearing the place name and the
+     temperature. With default the web view starts below the status
+     bar, and the opaque .top-edge band (assets/app.css) gives WebKit
+     the colour to paint the status-bar strip with instead of blurring.
+     The style is recorded when the icon is added to the home screen,
+     so an existing install keeps the blur until it is removed and
+     added again. -->
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ピクセル天気">
 <link rel="preload" href="./assets/fonts/pixelmplus12-regular-base.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="./assets/fonts/pixelmplus12-bold-base.woff2" as="font" type="font/woff2" crossorigin>
@@ -19,6 +29,7 @@
 <link rel="stylesheet" href="./assets/app.css">
 </head>
 <body>
+<div class="top-edge" aria-hidden="true"></div>
 <main class="weather">
   <section class="stage" aria-label="天気の絵">
     <div class="empty" hidden></div>

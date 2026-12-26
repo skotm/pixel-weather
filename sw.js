@@ -13,7 +13,7 @@
 // user taps 更新する does it post SKIP_WAITING, this worker takes over,
 // and the page reloads once — so the shell still swaps as a set, but
 // never under the user's fingers.
-const VERSION = 'v15';
+const VERSION = 'v16';
 const CACHE = `pixel-weather-${VERSION}`;
 
 // Everything the shell needs, relative to this file so a subpath

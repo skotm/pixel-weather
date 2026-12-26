@@ -65,3 +65,37 @@ test('index.html links the manifest and the app registers the worker', () => {
   assert.doesNotMatch(html, /serviceWorker/);
   assert.match(read('src/update.js'), /serviceWorker\.register\('\.\/sw\.js'\)/);
 });
+
+test('the top edge band keeps the iOS scroll-edge blur off', () => {
+  // Since iOS 26 an installed PWA gets a Liquid Glass scroll-edge
+  // blur over its top unless the status bar style is not
+  // black-translucent and a fixed, full-width, opaque band taller
+  // than 10px sits at the top edge for WebKit to take the
+  // status-bar colour from. These are the conditions; the band's
+  // colour follows the sky's top row so it does not read as a seam.
+  const html = read('index.html');
+  assert.match(html, /name="apple-mobile-web-app-status-bar-style" content="default"/);
+  assert.doesNotMatch(html, /content="black-translucent"/);
+  assert.match(html, /<div class="top-edge" aria-hidden="true"><\/div>/);
+
+  const css = read('assets/app.css');
+  // Hidden in a browser tab, shown only standalone/fullscreen.
+  assert.match(css, /\.top-edge \{ display: none; \}/);
+  const media = css.match(/@media \(display-mode: standalone\), \(display-mode: fullscreen\) \{([\s\S]*?)\n\}/);
+  assert.ok(media, 'standalone media block');
+  const band = media[1].match(/\.top-edge \{([^}]*)\}/)[1];
+  assert.match(band, /position: fixed/);
+  assert.match(band, /top: 0; left: 0; right: 0/);
+  const height = Number(band.match(/height: (\d+)px/)[1]);
+  assert.ok(height > 10, `band height ${height}px must exceed 10px`);
+  // Opaque sky-top colour, no backdrop-filter, and no
+  // pointer-events: none (that would drop it from the hit test).
+  assert.match(band, /background-color: var\(--sky-top-px/);
+  assert.doesNotMatch(band, /backdrop-filter/);
+  assert.doesNotMatch(band, /pointer-events/);
+  assert.doesNotMatch(band, /rgba\(|transparent/);
+  // Words and the search bar keep clear of the band.
+  assert.match(media[1], /--safe-top: max\(var\(--safe-top-raw\), 11px\)/);
+  // The colour is set from the picture, on :root where the band is.
+  assert.match(read('src/print/card.js'), /'--sky-top-px'/);
+});

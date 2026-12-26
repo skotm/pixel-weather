@@ -168,8 +168,13 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
 
   function recolour(tint) {
     inked = tint.join();
+    // The sixth colour is the sky's top row averaged over its dither
+    // (--sky-top-px): the band at the very top of an installed PWA
+    // (app.css .top-edge) and the status-bar strip iOS paints from it
+    // take it, so they read as the sky running on, not as a seam.
+    const names = ['--ink-0-px', '--ink-1-px', '--ink-2-px', '--ink-3-px', '--sky-px', '--sky-top-px'];
     tint.forEach((c, k) => {
-      const name = k < 4 ? `--ink-${k}-px` : '--sky-px';
+      const name = names[k];
       stage.style.setProperty(name, css(c));
       // On :root too, so the page behind the picture (app.css) is the
       // picture's darkest ink: if the height ever falls short of the
@@ -193,7 +198,18 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     const sign = [h, t, rainT, flash, scale].join('|');
     // The four inks, and what the words stand on: unseen on the sky, an edge where the sun or a cloud passes.
     const P = paletteAt(day, h), sky = P.tone[0] < 0.5 ? 0 : 1;
-    if (sign !== drawn) paint({ h, t, rainT, flash, bolt: since < 400, invert, tint: invert ? [3, 2, 1, 0, sky].map(k => P.mix[k]).with(4, P.mix[3 - sky]) : [0, 1, 2, 3, sky].map(k => P.mix[k]) });
+    // The top row's tone sits between two inks and is dithered from
+    // them; its average colour is the blend (inverted with the rest
+    // of the picture while lightning inverts it). The inks are the
+    // ones the top rows are actually painted with: the new inks roll
+    // out from the light (painter.js), so away from it — the top of
+    // a tall window included — the old set still stands until the
+    // wave completes, and the darkest ink is the mixed one either way.
+    const topInks = (P.wave >= 1 ? P.b : P.a).map((c, k) => (k === 0 ? P.mix[0] : c));
+    const topTone = clamp(P.tone[0], 0, 3), topLo = Math.floor(topTone), topHi = Math.min(3, topLo + 1);
+    const inkAt = k => topInks[invert ? 3 - k : k];
+    const skyTop = inkAt(topLo).map((v, i) => Math.round(lerp(v, inkAt(topHi)[i], topTone - topLo)));
+    if (sign !== drawn) paint({ h, t, rainT, flash, bolt: since < 400, invert, tint: [...(invert ? [3, 2, 1, 0, sky].map(k => P.mix[k]).with(4, P.mix[3 - sky]) : [0, 1, 2, 3, sky].map(k => P.mix[k])), skyTop] });
     drawn = sign;
     if (!inked) return;
 

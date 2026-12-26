@@ -12,6 +12,16 @@
 // fills the screen's width — the screen itself, which cannot be
 // stale. A standalone window narrower than the screen (a desktop PWA
 // window, a split screen) does not take the screen's height.
+//
+// One exception: in portrait with a zero top safe-area inset the
+// status bar is reserved above the web view (status-bar-style:
+// default, index.html), so the window is legitimately shorter than
+// the screen by the status bar's height and the screen must not be
+// taken as a floor — the foot would be pushed off the bottom. The
+// inset is only nonzero when the picture really runs under the
+// status bar (an install made before the style changed), and then
+// the screen floor is right. In landscape there is no status bar
+// above the window either way.
 export function appHeightOf({
   standalone = false,
   innerWidth = 0,
@@ -19,15 +29,19 @@ export function appHeightOf({
   visualHeight = 0,
   screenWidth = 0,
   screenHeight = 0,
+  safeTop = 0,
 } = {}) {
   let height = Math.max(innerHeight || 0, visualHeight || 0);
   if (standalone && screenWidth > 0 && screenHeight > 0 && innerWidth > 0) {
     const short = Math.min(screenWidth, screenHeight);
     const long = Math.max(screenWidth, screenHeight);
     // Filling the screen's width in portrait: the screen's long side
-    // is the height. In landscape the window's width is the long side
-    // and the height is the short side. Anything else is a window.
-    if (Math.abs(innerWidth - short) <= 2) height = Math.max(height, long);
+    // is the height, unless the status bar is reserved above the
+    // window. In landscape the window's width is the long side and
+    // the height is the short side. Anything else is a window.
+    if (Math.abs(innerWidth - short) <= 2) {
+      if (safeTop > 0) height = Math.max(height, long);
+    }
     else if (Math.abs(innerWidth - long) <= 2) height = Math.max(height, short);
   }
   return Math.round(height);

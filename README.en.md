@@ -99,6 +99,12 @@ on your device and opens offline. In that case the forecast shown
 is the last one fetched, marked as such (the forecast itself is
 not cached as fresh data).
 
+If the top of the screen looks blurred on iPhone, remove the home
+screen icon once and add it again: iOS keeps the status-bar
+behaviour from when the icon was added. After re-adding, the area
+around the status bar is painted in the sky's colour and the blur
+goes away (saved places and settings may be reset).
+
 When a new version is available, a notice appears at the bottom of
 the screen ("A new version is available"). It checks every hour
 while open, and again when you come back to the page. It only
