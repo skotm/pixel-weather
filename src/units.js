@@ -31,23 +31,53 @@ export function temperature(c, units, { unit = false } = {}) {
   return `${Object.is(value, -0) ? 0 : value}°${unit ? (units.temperature === 'f' ? 'F' : 'C') : ''}`;
 }
 
-// ── Japan time ──
-// 気象庁の予報は日本時間で発表される。端末のタイムゾーンによらず、
-// 「今日」「現在時刻」は日本時間で数える。
+// ── 地点の現地時間 ──
+// 気象庁の予報は日本時間で発表されるので、国内地点の「今日」「現在時刻」
+// は日本時間で数える。海外地点はその地点のタイムゾーンの現地時間で
+// 数える（端末のタイムゾーンによらない）。
 
-const JST = 'Asia/Tokyo';
-const jstFormat = new Intl.DateTimeFormat('en-CA', {
-  timeZone: JST, year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
+const formatters = new Map();
+function formatterFor(timeZone) {
+  const zone = timeZone || 'Asia/Tokyo';
+  if (!formatters.has(zone)) {
+    try {
+      formatters.set(zone, new Intl.DateTimeFormat('en-CA', {
+        timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+        hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+      }));
+    } catch {
+      return formatterFor('Asia/Tokyo');
+    }
+  }
+  return formatters.get(zone);
+}
 
-/** いまの日本時間: { date: 'YYYY-MM-DD', hour: 0-23 の小数 } */
-export function nowJst(now = Date.now()) {
-  const parts = Object.fromEntries(jstFormat.formatToParts(now).map(p => [p.type, p.value]));
+const partsIn = (timeZone, at) =>
+  Object.fromEntries(formatterFor(timeZone).formatToParts(at).map(p => [p.type, p.value]));
+
+/** そのタイムゾーンでのいま: { date: 'YYYY-MM-DD', hour: 0-23 の小数 } */
+export function nowInZone(timeZone, now = Date.now()) {
+  const parts = partsIn(timeZone, now);
   return {
     date: `${parts.year}-${parts.month}-${parts.day}`,
     hour: Number(parts.hour) + Number(parts.minute) / 60,
   };
+}
+
+/** いまの日本時間: { date: 'YYYY-MM-DD', hour: 0-23 の小数 } */
+export const nowJst = (now = Date.now()) => nowInZone('Asia/Tokyo', now);
+
+/**
+ * その時刻におけるタイムゾーンの UTC からのずれ（時間、夏時間込み）。
+ * 日の出・日の入りの現地時刻換算に使う。
+ */
+export function timeZoneOffsetHours(timeZone, at = Date.now()) {
+  const parts = partsIn(timeZone, at);
+  const asUtc = Date.UTC(
+    Number(parts.year), Number(parts.month) - 1, Number(parts.day),
+    Number(parts.hour), Number(parts.minute), Number(parts.second),
+  );
+  return (asUtc - Math.floor(at / 1000) * 1000) / 3600_000;
 }
 
 const WEEKDAYS = ['日', '月', '火', '水', '木', '金', '土'];

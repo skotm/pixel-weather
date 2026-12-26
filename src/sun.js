@@ -1,15 +1,18 @@
 // pixel-weather (ピクセル天気) — GPL-3.0 (see LICENSE).
 // 日の出・日の入りの天文計算（NOAA の近似式）。予報ではないので計算で求める。
 // 座標は区域の代表地点（気象庁 forecast_area.json 対応表のアメダス観測所、
-// 座標は amedastable.json）。時刻は日本時間の小数（例: 6.5 = 6時30分）。
+// 座標は amedastable.json）、海外地点はその都市の座標。時刻は地点の
+// 現地時間の小数（例: 6.5 = 6時30分）。
 
 const RAD = Math.PI / 180;
 
 /**
- * その日の日の出・日の入り（日本時間の小数）。
- * date: 'YYYY-MM-DD'、lat/lon: 度。極夜・白夜では null を返す。
+ * その日の日の出・日の入り（現地時間の小数）。
+ * date: 'YYYY-MM-DD'（現地の日付）、lat/lon: 度、
+ * utcOffsetHours: 現地時間の UTC からのずれ（日本は 9、夏時間込み）。
+ * 極夜・白夜では null を返す。
  */
-export function sunTimes(date, lat, lon) {
+export function sunTimes(date, lat, lon, utcOffsetHours = 9) {
   const [y, m, d] = String(date).split('-').map(Number);
   if (!y || !m || !d || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
   // 年初からの日数（うるう年込み）
@@ -28,9 +31,10 @@ export function sunTimes(date, lat, lon) {
     - Math.tan(lat * RAD) * Math.tan(decl);
   if (cosHa < -1 || cosHa > 1) return null;
   const ha = Math.acos(cosHa) / RAD; // 度
-  // UTC の分: 720 - 4*(経度 ± 時角) - 均時差。日本時間は UTC+9。
+  // UTC の分: 720 - 4*(経度 ± 時角) - 均時差。現地時間へはずれ分だけ足す。
   const sunriseUtc = 720 - 4 * (lon + ha) - eqTime;
   const sunsetUtc = 720 - 4 * (lon - ha) - eqTime;
-  const toJst = minutes => ((minutes + 9 * 60) % 1440 + 1440) % 1440 / 60;
-  return { sunrise: toJst(sunriseUtc), sunset: toJst(sunsetUtc) };
+  const offset = Number.isFinite(utcOffsetHours) ? utcOffsetHours : 9;
+  const toLocal = minutes => ((minutes + offset * 60) % 1440 + 1440) % 1440 / 60;
+  return { sunrise: toLocal(sunriseUtc), sunset: toLocal(sunsetUtc) };
 }

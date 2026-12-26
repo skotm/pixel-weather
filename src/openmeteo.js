@@ -7,6 +7,8 @@
 // （src/jma.js）。天気のソースに Open-Meteo を選んだときは、天気・
 // 気温・降水確率・風・週間すべてをここから取る（7日分、時間別）。
 // 座標は区域の代表地点（気象庁 forecast_area.json 対応表のアメダス観測所）。
+// 海外地点（src/geocoding.js で検索）はその都市の座標で、時刻はその
+// 地点のタイムゾーン（現地時間）で取る。
 //
 // Open-Meteo の無料APIは非商用のみ。データ自体は CC BY 4.0 で、出典表示
 // （画面の出典行とシート注記、README）が要る。
@@ -101,10 +103,12 @@ export async function fetchHourlyTemps(point, { signal, fetchImpl = fetch } = {}
  * 日別気温は元のエントリ（日別予報由来）のものを残す。コードが無い
  * 時刻は元のまま（日別天気語のフォールバック）。
  */
+const nextDate = date => new Date(Date.parse(`${date}T00:00:00Z`) + 86400_000)
+  .toISOString().slice(0, 10);
+
 export function complementWithOpenMeteo(entries, codesByHour, date) {
   if (!entries || !codesByHour) return entries;
-  const next = new Date(Date.parse(`${date}T00:00:00+09:00`) + 86400_000 + 9 * 3600_000)
-    .toISOString().slice(0, 10);
+  const next = nextDate(date);
   return entries.map(entry => {
     if (entry.kind === 'slot') return entry;
     const slotHour = entry.hour === 24 ? 24 : entry.hour - (entry.hour % 3);
@@ -120,8 +124,7 @@ export function complementWithOpenMeteo(entries, codesByHour, date) {
 /** ある日の0時〜翌0時の気温（25件）。無い時刻は null。 */
 export function tempsForDate(byHour, date) {
   if (!byHour || !date) return null;
-  const next = new Date(Date.parse(`${date}T00:00:00+09:00`) + 86400_000 + 9 * 3600_000)
-    .toISOString().slice(0, 10);
+  const next = nextDate(date);
   return Array.from({ length: 25 }, (_, hour) => {
     const key = hour === 24
       ? `${next}T00`
@@ -148,13 +151,14 @@ export function pictureTemps(hourlyEntries, byHour, date) {
 
 // ── 天気のソースが Open-Meteo のとき ──
 
-export function openMeteoForecastUrl(lat, lon) {
+export function openMeteoForecastUrl(lat, lon, timezone = 'Asia/Tokyo') {
   const params = new URLSearchParams({
     latitude: String(lat),
     longitude: String(lon),
     hourly: 'temperature_2m,weather_code,precipitation_probability,wind_speed_10m,wind_direction_10m',
     daily: 'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max',
-    timezone: 'Asia/Tokyo',
+    // 海外地点はその地点のタイムゾーン（現地時間）で取る
+    timezone: timezone || 'auto',
     forecast_days: '7',
     wind_speed_unit: 'ms',
   });
@@ -212,13 +216,17 @@ export function normalizeOpenMeteoForecast(json) {
     Array.from({ length: 24 }, (_, hour) => byHour[`${date}T${String(hour).padStart(2, '0')}`])
       .every(entry => entry && entry.temp != null && entry.code != null));
   if (!dates.length) return null;
-  return { byHour, days, dates };
+  return {
+    byHour, days, dates,
+    timezone: typeof json.timezone === 'string' ? json.timezone : null,
+    utcOffsetSeconds: finiteOrNull(json.utc_offset_seconds),
+  };
 }
 
 /** 代表地点の Open-Meteo 予報一式を取る。失敗は例外（呼び出し側で表示）。 */
 export async function fetchOpenMeteoForecast(point, { signal, fetchImpl = fetch } = {}) {
   if (!point || !Number.isFinite(point.lat) || !Number.isFinite(point.lon)) return null;
-  const response = await fetchImpl(openMeteoForecastUrl(point.lat, point.lon), { signal });
+  const response = await fetchImpl(openMeteoForecastUrl(point.lat, point.lon, point.timezone), { signal });
   if (!response.ok) throw new Error(`open-meteo ${response.status}`);
   const forecast = normalizeOpenMeteoForecast(await response.json());
   if (!forecast) throw new Error('open-meteo parse failed');
@@ -228,8 +236,7 @@ export async function fetchOpenMeteoForecast(point, { signal, fetchImpl = fetch 
 /** ある日の時間別（25件、翌0時を含む）。辿れない日は null。 */
 export function omHourlyForDate(forecast, date) {
   if (!forecast?.dates?.includes(date)) return null;
-  const next = new Date(Date.parse(`${date}T00:00:00+09:00`) + 86400_000 + 9 * 3600_000)
-    .toISOString().slice(0, 10);
+  const next = nextDate(date);
   return Array.from({ length: 25 }, (_, hour) => {
     const key = hour === 24 ? `${next}T00` : `${date}T${String(hour).padStart(2, '0')}`;
     const entry = forecast.byHour[key] ?? forecast.byHour[`${date}T23`] ?? {};

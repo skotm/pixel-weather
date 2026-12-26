@@ -14,9 +14,12 @@
 // falling back to the JMA temperature. The source can be
 // switched to Open-Meteo in the sheet; then the weather, temperature,
 // chance of rain, wind and the week are all Open-Meteo's hourly
-// forecast for the area's representative point, 7 days of it. Details,
-// the week, places and display settings live in the sheet behind ≡.
-// Places are 一次細分区域 (class10) either way. A search bar (shown by
+// forecast for the area's representative point, 7 days of it. Places
+// outside Japan (searched with the Open-Meteo Geocoding API,
+// src/geocoding.js) always show Open-Meteo in the place's own time
+// zone; the source setting is for places in Japan and is not rewritten.
+// Details, the week, places and display settings live in the sheet
+// behind ≡. Places in Japan are 一次細分区域 (class10). A search bar (shown by
 // default, movable by triple-click / long-press, settings in the
 // sheet) makes the page usable as a browser start page; its pure
 // logic is src/searchbar.js.
@@ -33,9 +36,11 @@ import {
   CREDITS, dateLabel, dayName, languageOf, reportLabel, stringsOf, windDirectionEn, windTextEn,
 } from './i18n.js';
 import {
-  PLACES_MAX, placeLabel, placesNeedEnrichment, placesOf, shownPlace, weatherSourceOf,
+  PLACES_MAX, isWorldPlace, placeId, placeLabel, placesNeedEnrichment, placesOf,
+  shownPlace, weatherSourceOf,
 } from './settings.js';
-import { nowJst, toTemperature, unitsOf } from './units.js';
+import { fetchWorldPlaceNames, searchWorldPlaces } from './geocoding.js';
+import { nowInZone, timeZoneOffsetHours, toTemperature, unitsOf } from './units.js';
 import { sunTimes } from './sun.js';
 import { mountCard } from './print/card.js';
 import { esc, weekHtml } from './ui/rows.js';
@@ -74,7 +79,15 @@ let loading = false;
 let tempSource = 'jma'; // 'open-meteo' | 'jma' (fallback), for the source line
 
 const t = () => stringsOf(lang);
-const isOm = () => source === 'open-meteo';
+// 海外地点は気象庁の予報が無いので、設定によらず Open-Meteo 表示。
+// 設定の source 自体は書き換えず、国内地点に戻ればそのとおりに戻る。
+const isWorld = () => isWorldPlace(place());
+const effSource = () => (isWorld() ? 'open-meteo' : source);
+const isOm = () => effSource() === 'open-meteo';
+// 「現在時刻」「今日」は地点の現地時間（国内は日本時間、海外はその
+// 地点のタイムゾーン）。端末のタイムゾーンにはよらない。
+const placeTimezone = () => (isWorld() ? place().timezone : 'Asia/Tokyo');
+const nowPlace = () => nowInZone(placeTimezone());
 
 function save() {
   try {
@@ -140,14 +153,16 @@ const placeName = p => placeLabel(p, lang);
 const coveredDates = () => (isOm() ? (data?.dates ?? []) : jmaCoveredDates(data));
 const covered = () => new Set(coveredDates());
 
-function cachedFor(class10, forSource = source) {
-  const kept = (forSource === 'open-meteo' ? saved.cacheOm : saved.cache)?.[class10];
+function cachedFor(id, forSource = effSource()) {
+  const kept = (forSource === 'open-meteo' ? saved.cacheOm : saved.cache)?.[id];
   return kept?.data && typeof kept.at === 'number' ? kept : null;
 }
 
 async function fetchFor(shown, forSource) {
   if (forSource !== 'open-meteo') return fetchPlaceForecast(shown);
-  const point = await representativePointFor(shown);
+  const point = isWorldPlace(shown)
+    ? { name: shown.name || shown.enName, lat: shown.lat, lon: shown.lon, timezone: shown.timezone || 'auto' }
+    : await representativePointFor(shown);
   if (!point) throw new Error('no representative point');
   const forecast = await fetchOpenMeteoForecast(point);
   if (!forecast) throw new Error('open-meteo unavailable');
@@ -156,8 +171,9 @@ async function fetchFor(shown, forSource) {
 
 async function load(force = false) {
   const shown = place();
-  const forSource = source;
-  const kept = cachedFor(shown.class10, forSource);
+  const shownId = placeId(shown);
+  const forSource = effSource();
+  const kept = cachedFor(shownId, forSource);
   const keptData = kept?.data;
   // 自動切替より前の版のキャッシュには Open-Meteo 予報一式（temps.om）が
   // 無い。有効期限内でも表示しながら取り直して、自動切替を効かせる。
@@ -172,13 +188,13 @@ async function load(force = false) {
   render();
   try {
     const fresh = await fetchFor(shown, forSource);
-    if (place().class10 !== shown.class10 || source !== forSource) return; // 切替後
+    if (placeId(place()) !== shownId || effSource() !== forSource) return; // 切替後
     data = fresh; dataStale = false; loadError = null;
     const key = forSource === 'open-meteo' ? 'cacheOm' : 'cache';
-    saved[key] = { ...(saved[key] ?? {}), [shown.class10]: { at: fresh.fetchedAt, data: fresh } };
+    saved[key] = { ...(saved[key] ?? {}), [shownId]: { at: fresh.fetchedAt, data: fresh } };
     save();
   } catch (error) {
-    if (place().class10 !== shown.class10 || source !== forSource) return;
+    if (placeId(place()) !== shownId || effSource() !== forSource) return;
     loadError = error;
     if (kept) { data = keptData; dataStale = true; }
   } finally {
@@ -191,7 +207,7 @@ async function load(force = false) {
 
 function shownMoment() {
   const dates = coveredDates();
-  const { date: today, hour: nowHour } = nowJst();
+  const { date: today, hour: nowHour } = nowPlace();
   if (!dates.length) return null;
   let date = pick?.date;
   if (!date || !dates.includes(date)) {
@@ -203,10 +219,9 @@ function shownMoment() {
   return { date, hour, today, dates, slots };
 }
 
-const shiftDate = (date, days) => {
-  const at = Date.parse(`${date}T00:00:00+09:00`) + days * 86400_000;
-  return new Date(at + 9 * 3600_000).toISOString().slice(0, 10);
-};
+// 日付だけの足し算（タイムゾーンによらない）
+const shiftDate = (date, days) =>
+  new Date(Date.parse(`${date}T00:00:00Z`) + days * 86400_000).toISOString().slice(0, 10);
 
 /**
  * 気象庁モードで表示時刻が地域時系列予報の範囲を超えているときの
@@ -299,7 +314,10 @@ function render() {
     ...entry,
     label: dateText ? `${dateText}${lang === 'en' ? ' · ' : '・'}${entry.label}` : entry.label,
   }));
-  const sun = data.point ? sunTimes(date, data.point.lat, data.point.lon) : null;
+  const sunOffset = isWorld()
+    ? timeZoneOffsetHours(placeTimezone(), Date.parse(`${date}T12:00:00Z`))
+    : 9;
+  const sun = data.point ? sunTimes(date, data.point.lat, data.point.lon, sunOffset) : null;
   const previousDate = shiftDate(date, -1);
   const omShown = auto ?? (isOm() ? data : null);
   const previous = omShown
@@ -330,7 +348,7 @@ const card = mountCard($('.stage'), {
     if (!moment) return;
     const date = shiftDate(moment.date, days);
     if (!covered().has(date)) return;
-    const { date: today, hour: nowHour } = nowJst();
+    const { date: today, hour: nowHour } = nowPlace();
     pick = date === today && hour === Math.floor(nowHour) ? null : { date, hour };
     render();
   },
@@ -664,7 +682,9 @@ function fillMenu(el) {
     ? (data?.timeSeries?.pointNameEn ?? data?.tempStationName ?? 'the representative point')
     : (data?.tempStationName ?? '代表地点');
   const auto = autoOf(moment);
-  const notes = !data ? [] : auto
+  const notes = !data ? [] : isWorld()
+    ? strings.notesWorld({ timezone: data.timezone ?? placeTimezone() })
+    : auto
     ? strings.notesAuto({ pointName: lang === 'ja' ? data.point?.name : null })
     : isOm()
       ? strings.notesOm({ pointName: lang === 'ja' ? data.point?.name : null })
@@ -705,9 +725,10 @@ function fillMenu(el) {
       </div>
       <div class="toggle-row toggle-row-source">
         <span class="toggle-label">${esc(strings.sourceHeading)}</span>
-        <button type="button" class="toggle" data-action="source" data-source="jma" aria-pressed="${source === 'jma'}">${esc(strings.sourceJma)}</button>
-        <button type="button" class="toggle" data-action="source" data-source="open-meteo" aria-pressed="${source === 'open-meteo'}">${esc(strings.sourceOmName)}</button>
+        <button type="button" class="toggle" data-action="source" data-source="jma" aria-pressed="${source === 'jma'}" ${isWorld() ? 'disabled' : ''}>${esc(strings.sourceJma)}</button>
+        <button type="button" class="toggle" data-action="source" data-source="open-meteo" aria-pressed="${source === 'open-meteo'}" ${isWorld() ? 'disabled' : ''}>${esc(strings.sourceOmName)}</button>
       </div>
+      ${isWorld() ? `<p class="sheet-note auto-note">${esc(strings.worldSourceNote)}</p>` : ''}
       ${auto ? `<p class="sheet-note auto-note">${esc(strings.autoSwitching)}</p>` : ''}
     </section>
     <section class="sheet-section">
@@ -752,7 +773,7 @@ function openMenu() {
     const dayButton = event.target.closest('[data-day]');
     if (dayButton && data) {
       const date = dayButton.dataset.day;
-      const { date: today } = nowJst();
+      const { date: today } = nowPlace();
       pick = date === today ? null : { date, hour: 12 };
       closeSheet();
       render();
@@ -764,13 +785,14 @@ function openMenu() {
     else if (action.dataset.action === 'lang') { lang = action.dataset.lang; save(); render(); }
     else if (action.dataset.action === 'unit') { units = { temperature: action.dataset.unit }; save(); render(); }
     else if (action.dataset.action === 'source') {
+      if (isWorld()) return; // 海外地点は Open-Meteo 固定（設定は国内用）
       const next = weatherSourceOf(action.dataset.source);
       if (next === source) return;
       source = next;
       save();
       // 別ソースのデータを新しい出典で見せない。前回取得分があればそれを
       // 明示して出し、無ければ取得中表示にして取り直す。
-      const kept = cachedFor(place().class10);
+      const kept = cachedFor(placeId(place()));
       data = kept?.data ?? null;
       dataStale = Boolean(kept);
       loadError = null;
@@ -796,6 +818,7 @@ function openMenu() {
 
 async function openPlaces() {
   const shown = place();
+  const shownId = placeId(shown);
   const strings = t();
   const el = openSheet(strings.place, 'places');
   $('.sheet-title', el).textContent = strings.place;
@@ -806,21 +829,41 @@ async function openPlaces() {
   const input = $('.find', el);
   const list = $('.place-list', el);
   let hierarchy = null;
-  let results = [];
+  let results = []; // 国内（気象庁の区域）の検索結果
+  let worldResults = []; // 海外の都市（Open-Meteo Geocoding）の検索結果
   let note = '';
-  const row = (p, { removable = false, result = false, matched = '' } = {}) => `
-    <li class="place-row${p.class10 === shown.class10 && !result ? ' on' : ''}" tabindex="0"
-        data-class10="${esc(p.class10)}" ${result ? 'data-result="1"' : ''}>
+  const row = (p, { removable = false, result = false, matched = '' } = {}) => {
+    const id = placeId(p);
+    const admin = lang === 'en' ? p.adminEn : p.admin;
+    const sub = result && isWorldPlace(p)
+      ? [admin, 'Open-Meteo'].filter(Boolean).join(' · ')
+      : (matched && matched !== p.name ? matched : '');
+    return `
+    <li class="place-row${id === shownId && !result ? ' on' : ''}" tabindex="0"
+        data-place-id="${esc(id)}" ${result ? 'data-result="1"' : ''}>
       <span class="p-text"><span class="p-name">${esc(placeName(p))}</span>
-      <span class="p-sub">${esc(matched && matched !== p.name ? matched : '')}</span></span>
-      ${removable ? `<button type="button" class="icon p-remove" title="${esc(strings.remove)}" data-remove="${esc(p.class10)}">${ICONS.close}</button>` : ''}
+      <span class="p-sub">${esc(sub)}</span></span>
+      ${removable ? `<button type="button" class="icon p-remove" title="${esc(strings.remove)}" data-remove="${esc(id)}">${ICONS.close}</button>` : ''}
     </li>`;
+  };
   const show = () => {
     const words = input.value.trim();
     if (words) {
-      list.innerHTML = results.length
-        ? results.map(p => row(p, { result: true, matched: p.matched })).join('')
-        : `<li class="place-note">${esc(note || strings.notFound)}</li>`;
+      if (!results.length && !worldResults.length) {
+        list.innerHTML = `<li class="place-note">${esc(note || strings.notFound)}</li>`;
+        return;
+      }
+      const both = results.length && worldResults.length;
+      list.innerHTML =
+        (results.length
+          ? (both ? `<li class="place-group">${esc(strings.groupDomestic)}</li>` : '')
+            + results.map(p => row(p, { result: true, matched: p.matched })).join('')
+          : '')
+        + (worldResults.length
+          ? (both ? `<li class="place-group">${esc(strings.groupWorld)}</li>` : '')
+            + worldResults.map(p => row(p, { result: true })).join('')
+          : '')
+        + (note ? `<li class="place-note">${esc(note)}</li>` : '');
       return;
     }
     list.innerHTML = `<li><button type="button" class="place-row here-row" data-here="1">
@@ -830,79 +873,124 @@ async function openPlaces() {
       + (note ? `<li class="place-note">${esc(note)}</li>` : '');
   };
   const choose = async p => {
+    // 海外地点はもう一方の言語の名前・国名も補ってから保存する
+    let candidate = p;
+    if (isWorldPlace(p) && (!p.name || !p.enName)) {
+      candidate = await fetchWorldPlaceNames(p, p.name ? 'en' : 'ja');
+    }
+    const fresh = placesOf({ places: [candidate] })[0];
+    if (!fresh) return;
     const places = placesOf(saved);
-    const fresh = {
-      class10: p.class10, office: p.office, name: p.name, sub: p.sub,
-      enName: p.enName ?? '', subEn: p.subEn ?? '',
-    };
-    const at = places.findIndex(one => one.class10 === p.class10);
+    const at = places.findIndex(one => placeId(one) === placeId(fresh));
     if (at < 0) {
       if (places.length >= PLACES_MAX) { note = strings.placesFull(PLACES_MAX); show(); return; }
       places.push(fresh);
     } else {
       places[at] = { ...places[at], ...fresh }; // 旧保存分の英語名などもここで補う
     }
-    saved = { ...saved, places, shown: p.class10 };
+    saved = { ...saved, places, shown: placeId(fresh) };
     save();
     pick = null; data = null; dataStale = false; loadError = null;
     closeSheet();
     void load();
   };
-  input.addEventListener('input', async () => {
+  // 国内は区域一覧から、海外は Geocoding API から並べて探す。
+  // 入力のたびに API を叩かないよう少し待ってから検索する。
+  let searchTimer = 0;
+  let searchSeq = 0;
+  input.addEventListener('input', () => {
     const words = input.value.trim();
+    const seq = ++searchSeq;
+    clearTimeout(searchTimer);
     results = [];
+    worldResults = [];
     note = words ? strings.searching : '';
     show();
     if (!words) return;
-    try {
-      hierarchy ??= await loadHierarchy();
-      if (input.value.trim() !== words) return;
-      results = searchAreas(hierarchy, words);
-      note = results.length ? '' : strings.notFound;
-    } catch {
-      note = strings.hierarchyFailed;
-    }
-    show();
+    searchTimer = setTimeout(async () => {
+      const domestic = (async () => {
+        hierarchy ??= await loadHierarchy();
+        return searchAreas(hierarchy, words);
+      })();
+      // 1文字では海外検索はしない（候補が絞れず API も無駄になる）
+      const world = words.length >= 2
+        ? searchWorldPlaces(words, lang)
+        : Promise.resolve([]);
+      const [domesticResult, worldResult] = await Promise.allSettled([domestic, world]);
+      if (seq !== searchSeq || input.value.trim() !== words) return;
+      results = domesticResult.status === 'fulfilled' ? domesticResult.value : [];
+      worldResults = worldResult.status === 'fulfilled' ? worldResult.value : [];
+      if (results.length || worldResults.length) {
+        note = domesticResult.status === 'rejected'
+          ? strings.hierarchyFailed
+          : worldResult.status === 'rejected' ? strings.worldSearchFailed : '';
+      } else {
+        note = domesticResult.status === 'rejected' && worldResult.status === 'rejected'
+          ? strings.hierarchyFailed
+          : domesticResult.status === 'rejected'
+            ? strings.hierarchyFailed
+            : worldResult.status === 'rejected' ? strings.worldSearchFailed : strings.notFound;
+      }
+      show();
+    }, 350);
   });
   list.addEventListener('click', async event => {
     const remove = event.target.closest('[data-remove]');
     if (remove) {
       event.stopPropagation();
-      const places = placesOf(saved).filter(p => p.class10 !== remove.dataset.remove);
-      saved = { ...saved, places, shown: saved.shown === remove.dataset.remove ? places[0]?.class10 : saved.shown };
+      const places = placesOf(saved).filter(p => placeId(p) !== remove.dataset.remove);
+      saved = {
+        ...saved, places,
+        shown: saved.shown === remove.dataset.remove
+          ? (places[0] ? placeId(places[0]) : undefined)
+          : saved.shown,
+      };
       save();
-      if (place().class10 !== shown.class10) { pick = null; data = null; void load(); }
+      if (placeId(place()) !== shownId) { pick = null; data = null; void load(); }
       show();
       return;
     }
     if (event.target.closest('[data-here]')) {
       note = strings.locating;
       show();
+      let position;
       try {
-        const position = await new Promise((resolve, reject) => {
+        position = await new Promise((resolve, reject) => {
           if (!navigator.geolocation) reject(new Error('geolocation unavailable'));
           else navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10_000 });
         });
-        const [forecastArea, amedasTable, hier] = await Promise.all([loadForecastArea(), loadAmedasTable(), loadHierarchy()]);
-        const found = nearestArea(forecastArea, amedasTable, hier, position.coords.latitude, position.coords.longitude);
-        if (!found) { note = strings.locateFailed; show(); return; }
-        await choose(found);
       } catch {
         note = strings.geolocationFailed;
         show();
+        return;
       }
+      const { latitude: lat, longitude: lon } = position.coords;
+      try {
+        const [forecastArea, amedasTable, hier] = await Promise.all([loadForecastArea(), loadAmedasTable(), loadHierarchy()]);
+        const found = nearestArea(forecastArea, amedasTable, hier, lat, lon);
+        if (found) { await choose(found); return; }
+      } catch { /* 区域を特定できなければ座標の地点として登録する */ }
+      // 海外（または区域を特定できない場所）は、座標そのものを
+      // Open-Meteo の地点として登録する。名前は正直に「現在地」。
+      await choose({
+        kind: 'world',
+        id: `geo:${lat.toFixed(3)},${lon.toFixed(3)}`,
+        name: '現在地', sub: '', enName: 'Current location', subEn: '',
+        admin: '', adminEn: '', lat, lon,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '',
+      });
       return;
     }
-    const element = event.target.closest('[data-class10]');
+    const element = event.target.closest('[data-place-id]');
     if (!element) return;
     const p = element.dataset.result
-      ? results.find(one => one.class10 === element.dataset.class10)
-      : placesOf(saved).find(one => one.class10 === element.dataset.class10);
+      ? [...results, ...worldResults].find(one => placeId(one) === element.dataset.placeId)
+      : placesOf(saved).find(one => placeId(one) === element.dataset.placeId);
     if (p) await choose(p);
   });
   list.addEventListener('keydown', event => {
     if (event.key !== 'Enter') return;
-    event.target.closest('[data-class10]')?.click();
+    event.target.closest('[data-place-id]')?.click();
   });
   show();
   input.focus();
@@ -920,12 +1008,12 @@ document.addEventListener('click', event => {
 // Time moves on; a forecast older than an hour is fetched again when seen.
 setInterval(() => {
   if (!pick && !sheet) render();
-  const kept = cachedFor(place().class10);
+  const kept = cachedFor(placeId(place()));
   if (!document.hidden && (!kept || Date.now() - kept.at >= FORECAST_TTL_MS)) void load();
 }, 60_000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
-  const kept = cachedFor(place().class10);
+  const kept = cachedFor(placeId(place()));
   if (!kept || Date.now() - kept.at >= FORECAST_TTL_MS) void load();
   else render();
 });
