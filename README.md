@@ -8,8 +8,7 @@
 ブラウザでそのまま開けます。ホーム画面に追加すれば、アプリのように
 全画面で使えます（下記「ホーム画面に追加」）。
 
-A weather app that lets you scrub through the Japan Meteorological
-Agency forecast as a small pixel-art landscape. Japanese / English UI.
+[English](README.en.md)
 
 **Pixel art by [Aaditya Chowdhury](https://x.com/AadiChowdhury7)**,
 from [chatcn](https://chatcn.dev/docs/components/pixel-weather).
