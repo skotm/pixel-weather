@@ -46,6 +46,7 @@ import {
   SEARCH_ENGINES, clampSearchCenter, searchCenterOf, searchRatioOf,
   searchSettingsOf, searchTargetUrl, snapSearchCenter,
 } from './searchbar.js';
+import { APP_VERSION, shouldShowUpdate, watchForServiceWorkerUpdate } from './update.js';
 
 const $ = (selector, from = document) => from.querySelector(selector);
 const sourceEl = $('#source');
@@ -83,6 +84,54 @@ function save() {
     }));
   } catch { /* 保存できなくても表示は続ける */ }
 }
+
+// ── バージョン更新バナー（MQW式） ──
+// 新しい Service Worker が待機したら下部に知らせ、「更新する」で
+// 適用してリロードする（src/update.js）。×で閉じたらその worker
+// についてはこのセッションでは再表示しない。次に開いたときまだ
+// 未更新なら再び知らせる。見た目は検索バーと同じ「面だけ」。
+let waitingWorker = null;
+let dismissedWorker = null;
+let updateBanner = null;
+let updateWatcher = null;
+
+function refreshUpdateBanner() {
+  const show = shouldShowUpdate({
+    hasController: Boolean(navigator.serviceWorker?.controller),
+    hasWaiting: Boolean(waitingWorker),
+    dismissed: waitingWorker != null && dismissedWorker === waitingWorker,
+  });
+  if (!show) {
+    updateBanner?.remove();
+    updateBanner = null;
+    return;
+  }
+  if (!updateBanner) {
+    updateBanner = document.createElement('div');
+    updateBanner.className = 'update-banner';
+    updateBanner.setAttribute('role', 'status');
+    updateBanner.innerHTML = `
+      <span class="update-text"></span>
+      <button type="button" class="update-apply"></button>
+      <button type="button" class="icon update-close">${ICONS.close}</button>`;
+    $('.update-apply', updateBanner).addEventListener('click', () => {
+      updateWatcher?.applyUpdate(waitingWorker);
+    });
+    $('.update-close', updateBanner).addEventListener('click', () => {
+      dismissedWorker = waitingWorker;
+      refreshUpdateBanner();
+    });
+    document.body.append(updateBanner);
+  }
+  // 気温バー帯の上に置くため、帯の基準位置（card.js が .stage に置く）を写す
+  const stripBase = getComputedStyle($('.stage')).getPropertyValue('--strip-base');
+  if (stripBase) updateBanner.style.setProperty('--strip-base', stripBase);
+  const strings = t();
+  $('.update-text', updateBanner).textContent = strings.updateAvailable;
+  $('.update-apply', updateBanner).textContent = strings.updateApply;
+  $('.update-close', updateBanner).setAttribute('aria-label', strings.close);
+}
+addEventListener('resize', refreshUpdateBanner);
 
 const place = () => shownPlace(saved);
 // 「南部」のような汎用名でもどこの区域か分かるよう、都道府県名込みで出す。
@@ -197,6 +246,7 @@ function render() {
   menuBtn.setAttribute('aria-label', strings.menu);
   menuBtn.title = strings.menu;
   applySearchBar();
+  refreshUpdateBanner(); // 言語切替にバナーの言葉も追従させる
 
   const refreshSheet = () => { if (sheet?.dataset.kind === 'menu') fillMenu(sheet); };
   document.body.classList.toggle('no-forecast', !data);
@@ -691,6 +741,7 @@ function fillMenu(el) {
         </li>`;
       }).join('')}</ul>
       <p class="sheet-note">${esc(strings.creditsNote)}</p>
+      <p class="sheet-note version-line">${esc(strings.version(APP_VERSION))}</p>
     </section>`;
 }
 
@@ -895,6 +946,16 @@ async function enrichSavedPlaces() {
     render();
   } catch { /* 補えなくても日本語表示は続く */ }
 }
+
+// Service Worker 登録と更新確認（1時間ごと＋画面復帰時）。新しい版が
+// 待機したらバナーで知らせる。予報が取れていない画面でも効くよう、
+// データ取得とは独立に始める。
+updateWatcher = watchForServiceWorkerUpdate({
+  onReady(worker) {
+    waitingWorker = worker;
+    refreshUpdateBanner();
+  },
+});
 
 render();
 focusSearchBar();

@@ -5,11 +5,15 @@
 // last-fetched copy in localStorage, labelled as such — caching it here
 // too could show an old forecast as if it were new.
 //
-// Bump VERSION on every deploy that changes a precached file: the new
-// worker precaches the whole shell under the new name, takes over, and
-// the page reloads once (see index.html), so old JS never runs against
-// new HTML for more than that moment.
-const VERSION = 'v12';
+// Bump VERSION on every deploy that changes a precached file, together
+// with APP_VERSION in src/update.js (tests/update.test.js keeps them
+// equal; the sheet shows it as the current version). The new worker
+// precaches the whole shell under the new name and then waits: the page
+// shows an update banner (src/update.js, src/app.js) and only when the
+// user taps 更新する does it post SKIP_WAITING, this worker takes over,
+// and the page reloads once — so the shell still swaps as a set, but
+// never under the user's fingers.
+const VERSION = 'v13';
 const CACHE = `pixel-weather-${VERSION}`;
 
 // Everything the shell needs, relative to this file so a subpath
@@ -46,6 +50,7 @@ const PRECACHE = [
   './src/settings.js',
   './src/sun.js',
   './src/units.js',
+  './src/update.js',
   './src/print/card.js',
   './src/print/painter.js',
   './src/print/print.js',
@@ -57,11 +62,16 @@ const PRECACHE = [
 ];
 
 self.addEventListener('install', (event) => {
+  // No skipWaiting here: an updated worker waits until the page's
+  // update banner is tapped (see the message listener below). The very
+  // first install has nothing to wait behind and activates at once.
   event.waitUntil(
-    caches.open(CACHE)
-      .then((cache) => cache.addAll(PRECACHE))
-      .then(() => self.skipWaiting()),
+    caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)),
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data?.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 self.addEventListener('activate', (event) => {

@@ -56,10 +56,12 @@ test('the manifest is valid and its icons are the claimed sizes', () => {
   assert.equal(touch.readUInt32BE(20), 180);
 });
 
-test('index.html links the manifest and registers the worker', () => {
+test('index.html links the manifest and the app registers the worker', () => {
   const html = read('index.html');
   assert.match(html, /rel="manifest" href="\.\/manifest\.webmanifest"/);
   assert.match(html, /rel="apple-touch-icon"/);
   assert.match(html, /name="theme-color"/);
-  assert.match(html, /serviceWorker\.register\('\.\/sw\.js'\)/);
+  // 登録と更新バナーは src/update.js（index.html の自動リロードは廃止）
+  assert.doesNotMatch(html, /serviceWorker/);
+  assert.match(read('src/update.js'), /serviceWorker\.register\('\.\/sw\.js'\)/);
 });

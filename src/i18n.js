@@ -141,6 +141,9 @@ export const STRINGS = {
     notesAuto: ({ pointName }) => [
       `いま見ている時刻は気象庁の地域時系列予報（3時間ごと、約30時間分）の範囲外のため、Open-Meteo 表示に自動で切り替わっています。天気・気温・降水確率・風・週間予報はすべて Open-Meteo（区域の代表地点${pointName ? `・${pointName}` : ''}の時間別予報）のもので、気象庁の予報ではありません。範囲内の時刻に戻ると気象庁表示に戻ります。設定の「天気のソース」は気象庁のままです。`,
     ],
+    updateAvailable: '新しいバージョンがあります',
+    updateApply: '更新する',
+    version: version => `バージョン ${version}`,
     credits: '出典・ライセンス',
     creditsNote: 'Open-Meteoの無料APIは非商用のみです。気象庁のコンテンツは公共データ利用規約に基づいて利用しています。',
     creditLabels: {
@@ -237,6 +240,9 @@ export const STRINGS = {
     notesAuto: () => [
       'The hour on screen is outside the JMA regional time-series forecast (every 3 hours, about 30 hours), so the display has switched to Open-Meteo automatically. The weather, temperature, chance of rain, wind and weekly forecast are all Open-Meteo\'s (hourly, for the area\'s representative point), not the JMA\'s. Drag back inside the range to return to the JMA display; the weather source setting stays on JMA.',
     ],
+    updateAvailable: 'A new version is available',
+    updateApply: 'Update',
+    version: version => `Version ${version}`,
     credits: 'Credits & licenses',
     creditsNote: 'The Open-Meteo free API is for non-commercial use. JMA content is used under its public data terms.',
     creditLabels: {

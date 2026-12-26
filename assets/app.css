@@ -245,3 +245,32 @@ button.week-row:hover, button.week-row:focus-visible { background: var(--fill-2)
 @media (prefers-reduced-motion: reduce) {
   .searchbar { transition: none; }
 }
+
+/* ── バージョン更新バナー（MQW式） ──
+   検索バーと同じ「面だけ」（枠・影なし）。気温バー帯の上、下部中央。
+   --strip-base は app.js が .stage から写す。シート（z 10）より下。 */
+.update-banner {
+  position: fixed; z-index: 6; left: 50%; transform: translateX(-50%);
+  /* 帯の基準（下から38セル）の約1.95倍＝一番高いバー（約72セル）の上 */
+  bottom: calc(var(--safe-bottom) + var(--strip-base, 54px) * 1.95 + 6px);
+  display: flex; align-items: center; gap: 6px;
+  max-width: calc(100vw - 28px - var(--safe-left) - var(--safe-right));
+  padding: 6px 8px 6px 16px; border-radius: 10px;
+  background: rgba(26, 34, 51, .85); color: var(--ink);
+  font-size: 14px; line-height: 1.4; white-space: nowrap;
+  animation: update-in .25s ease;
+}
+@keyframes update-in {
+  from { opacity: 0; transform: translate(-50%, 6px); }
+}
+.update-apply {
+  min-height: 36px; padding: 6px 14px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--fill-2); cursor: pointer;
+  font-size: 14px; font-weight: 700; color: inherit;
+}
+.update-apply:hover, .update-apply:focus-visible { outline: none; border-color: var(--ink-3); }
+.update-close { width: 36px; height: 36px; }
+.version-line { margin-top: 14px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .update-banner { animation: none; }
+}

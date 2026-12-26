@@ -31,19 +31,6 @@
   </section>
 </main>
 <script type="module" src="./src/app.js"></script>
-<script>
-  // Offline shell (sw.js). Registration failing — an old browser, a
-  // plain-http page — just leaves the app as it was. When an updated
-  // worker takes over a page that already had one, reload once so the
-  // new shell runs as a set instead of mixing with the old.
-  if ('serviceWorker' in navigator) {
-    const hadController = Boolean(navigator.serviceWorker.controller);
-    let reloading = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (hadController && !reloading) { reloading = true; location.reload(); }
-    });
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  }
-</script>
+<!-- Service Worker の登録と更新バナーは src/update.js / src/app.js -->
 </body>
 </html>
