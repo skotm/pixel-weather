@@ -1661,19 +1661,22 @@ export function createScene() {
             Math.sin(t * 0.31 + p.ph * 2) * K,
         )
         if (y < clear(x) || y >= SH - 1 || x < -2 || x >= CW) continue
-        // One cell far off, a pair nearer, and the nearest a little leaf
-        // of three that tips as it flutters.
+        // Stretched a little along the drift: a pair far off, three or
+        // four nearer (the tail cell only in a stronger wind), and the
+        // nearest a slim leaf that tips as it flutters. The head is the
+        // brightest; the tail lifts the ink by one.
+        const tip = Math.sin(t * 3 + p.ph * 3) > 0 ? 1 : -1
         const cells =
           p.size < 0.45
-            ? [[0, 0]]
+            ? [[0, 0], [-dir, 0, 1]]
             : p.size < 0.8
-              ? [[0, 0], [dir, 0]]
-              : [[0, 0], [dir, 0], [dir, Math.sin(t * 3 + p.ph * 3) > 0 ? 1 : -1]]
-        for (const [dx, dy] of cells) {
+              ? [[0, 0], [-dir, 0], [-2 * dir, 0, 1], ...(wind > 0.65 ? [[-3 * dir, 0, 1]] : [])]
+              : [[0, 0], [-dir, 0], [-2 * dir, tip], [-3 * dir, tip, 1]]
+        for (const [dx, dy, lift] of cells) {
           const xx = x + dx, yy = y + dy
           if (xx < 0 || xx >= CW || yy < 0 || yy >= SH) continue
           const i = yy * CW + xx
-          if (!(bank[i] || reedMask[i])) idx[i] = Math.min(3, (idx[i]) + (p.near ? 2 : 1))
+          if (!(bank[i] || reedMask[i])) idx[i] = Math.min(3, (idx[i]) + (lift ?? (p.near ? 2 : 1)))
         }
       }
     }
