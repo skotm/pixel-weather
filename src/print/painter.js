@@ -7,7 +7,9 @@
 //   { canvas }                              its canvas, once
 //   { hourly, options }                     the day (scene.js createDay)
 //   { size: { cells, rows, up, cell, scale } }  its shape: `up` rows of more sky, and dark under it to `rows`
-//   { frame: { h, t, rainT, flash, bolt, invert, tint } } → { drawn: size, tint } when it's painted
+//   { frame: { h, t, rainT, flash, bolt, invert, tint } } → { drawn: size, tint, skyTop } when it's painted
+//     skyTop: the top row's average colour as painted, for the band
+//     iOS takes the status-bar colour from (card.js createTopEdge)
 import { CW, K, LAND, STRIP, X0, createDay, createScene, lightAt, paletteAt, screen, temperatureStrip, widen } from './scene.js';
 import { createPrint, pack } from './print.js';
 
@@ -61,6 +63,22 @@ function paint({ h, t, rainT, flash, bolt, invert }) {
   }
   drawStrip(px, P, h, invert);
   print.show(size.scale);
+  // The top row's average colour as actually painted — dither, the
+  // front of new inks, cloud, the milky band and all — weighted
+  // toward the middle, where the status bar's island sits. Estimating
+  // it from the palette alone drifted at dawn and dusk, when the top
+  // row is brighter than its base tone.
+  const aRgb = P.a.map((c, k) => (k === 0 ? P.mix[0] : c));
+  const bRgb = P.b.map((c, k) => (k === 0 ? P.mix[0] : c));
+  const sum = [0, 0, 0];
+  let weight = 0;
+  for (let x = 0; x < CW; x++) {
+    const w = 1 - 0.5 * Math.abs(((x + 0.5) / CW) * 2 - 1);
+    const c = (whole ? (whole === P.a ? aRgb : bRgb) : front[x] ? bRgb : aRgb)[invert ? 3 - idx[x] : idx[x]];
+    sum[0] += c[0] * w; sum[1] += c[1] * w; sum[2] += c[2] * w;
+    weight += w;
+  }
+  return sum.map(v => Math.round(v / weight));
 }
 
 // The temperature strip in the ground under the land (scene.js
@@ -120,7 +138,7 @@ self.onmessage = ({ data }) => {
     size = data.size;
   }
   if (data.frame) {
-    paint(data.frame);
-    self.postMessage({ drawn: size, tint: data.frame.tint });
+    const skyTop = paint(data.frame);
+    self.postMessage({ drawn: size, tint: data.frame.tint, skyTop });
   }
 };

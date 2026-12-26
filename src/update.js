@@ -9,7 +9,7 @@
  * 上げる（tests/update.test.js が一致を担保する）。≡シート末尾に
  * 「バージョン v13」の形で出す。
  */
-export const APP_VERSION = 'v16';
+export const APP_VERSION = 'v17';
 
 /** 開きっぱなしの画面でも気づけるよう、1時間ごとに更新を確認する。 */
 export const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;

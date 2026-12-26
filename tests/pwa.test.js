@@ -94,6 +94,18 @@ test('the top edge band keeps the iOS scroll-edge blur off', () => {
   assert.doesNotMatch(band, /backdrop-filter/);
   assert.doesNotMatch(band, /pointer-events/);
   assert.doesNotMatch(band, /rgba\(|transparent/);
+  // Small colour moves run as a transition, which iOS reads frame by
+  // frame; big ones replace the element (card.js createTopEdge),
+  // because a colour arriving through the variable is not re-sampled
+  // and the status bar stayed the old colour over a changed sky.
+  assert.match(band, /transition: background-color/);
+  const card = read('src/print/card.js');
+  assert.match(card, /next\.style\.backgroundColor = css\(colour\)/);
+  assert.match(card, /el\.replaceWith\(next\)/);
+  // And the colour is the top row as painted, sent back by the
+  // painter, not a palette estimate that drifts at dawn and dusk.
+  assert.match(read('src/print/painter.js'), /skyTop/);
+  assert.match(card, /skyTop \? \[\.\.\.tint\.slice\(0, 5\), skyTop\]/);
   // Words and the search bar keep clear of the band.
   assert.match(media[1], /--safe-top: max\(var\(--safe-top-raw\), 11px\)/);
   // The colour is set from the picture, on :root where the band is.

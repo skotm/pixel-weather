@@ -9,7 +9,7 @@
 //   card.set({ location, hourly, sunrise, sunset, unit, clock, hour, from, snowed, before, after })
 //                                               before, after: there's a day to go on to over midnight
 //   card.destroy()
-import { K, LAND, STRIP, conditionLabel, createDay, hourLabel, paletteAt } from './scene.js';
+import { K, LAND, STRIP, conditionLabel, createDay, hourLabel, lightAt, paletteAt, screen } from './scene.js';
 
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -56,6 +56,102 @@ export function flingTarget(target, velocity) {
   return target + clamp(velocity * 0.18, -3.5, 3.5);
 }
 
+/**
+ * How much of the picture's top row the new inks have reached, 0 to 1,
+ * weighted toward the middle (where the status bar's island sits, and
+ * where WebKit samples the band). This mirrors the front painter.js
+ * rolls out from the light: the top row is not all old inks until the
+ * wave completes — it flips cell by cell, the side near the light
+ * first — so a band coloured by the old set alone stays the old colour
+ * (a red strip over a teal sky, say) while the picture has moved on.
+ */
+export function topFrontShare(P, { cells, rows, up }, solarH) {
+  if (P.wave <= 0) return 0;
+  if (P.wave >= 1) return 1;
+  const light = lightAt(solarH);
+  const lx = Math.floor((cells - CARD) / 2) + light.x * K, ly = light.y * K + up;
+  const low = Math.min(1, (LAND * 1.4) / rows) * 1.1, reach = P.wave * 1.4, narrow = (138 * K) / cells;
+  const dy = (0 - ly) * low;
+  let got = 0, all = 0;
+  for (let x = 0; x < cells; x++) {
+    const w = 1 - 0.5 * Math.abs(((x + 0.5) / cells) * 2 - 1);
+    all += w;
+    const dx = (x - lx) * narrow;
+    if (reach - Math.hypot(dx, dy) / (170 * K) > screen(x >> 1, 0) * 0.4) got += w;
+  }
+  return got / all;
+}
+
+/**
+ * The sky's top row as one colour: its tone sits between two inks and
+ * is dithered from them, so the average is the blend (the dither's own
+ * fraction, as scene.js ramps it), taken over the old and new ink sets
+ * in the share the front has covered (`share`, topFrontShare). The
+ * darkest ink is the mixed one either way, as painter.js paints it.
+ */
+export function skyTopColour(P, invert, share) {
+  const topTone = clamp(P.tone[0], 0, 3), lo = Math.floor(topTone), hi = Math.min(3, lo + 1);
+  const fr = clamp((topTone - lo - 0.06) / 0.88, 0, 1);
+  const of = inks => {
+    const set = inks.map((c, k) => (k === 0 ? P.mix[0] : c));
+    const at = k => set[invert ? 3 - k : k];
+    return at(lo).map((v, i) => lerp(v, at(hi)[i], fr));
+  };
+  const a = of(P.a), b = of(P.b);
+  return a.map((v, i) => Math.round(lerp(v, b[i], clamp(share, 0, 1))));
+}
+
+const colourGap = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
+
+/**
+ * Paints the installed PWA's top band (app.css .top-edge) the sky's top
+ * colour, in the way iOS actually re-reads it. WebKit takes the
+ * status-bar colour from that fixed band, but a colour change that
+ * arrives through a CSS variable is not re-sampled — the strip stays
+ * the colour it first sampled while the sky moves on. So the colour is
+ * set on the element itself, and when it has moved enough the element
+ * is replaced with a fresh one already wearing the new colour, which
+ * Safari samples again. Replacing every frame of a drag would be
+ * wasteful (and might flicker the blur back), so replacements are
+ * throttled: at most one per `every` ms and only once the colour has
+ * moved `gap` or more; smaller moves are set directly (the band's
+ * background transition then runs, which iOS also reads frame by
+ * frame), and a trailing replacement lands the final colour once the
+ * hand stops, so the strip never settles on a stale one.
+ */
+export function createTopEdge(band, {
+  every = 120, gap = 8,
+  now = () => performance.now(),
+  schedule = (fn, ms) => setTimeout(fn, ms),
+  cancel = id => clearTimeout(id),
+} = {}) {
+  let el = band, shown = null, target = null, replacedAt = -Infinity, timer = 0;
+  function replace(colour) {
+    const next = el.cloneNode(false);
+    next.style.backgroundColor = css(colour);
+    el.replaceWith(next);
+    el = next;
+    shown = colour;
+    replacedAt = now();
+    if (timer) { cancel(timer); timer = 0; }
+  }
+  return {
+    get element() { return el; },
+    paint(colour) {
+      if (!el || !colour) return;
+      target = colour;
+      if (shown && colourGap(colour, shown) === 0) { el.style.backgroundColor = css(colour); return; }
+      if (!shown || (colourGap(colour, shown) >= gap && now() - replacedAt >= every)) { replace(colour); return; }
+      el.style.backgroundColor = css(colour);
+      if (!timer) timer = schedule(() => {
+        timer = 0;
+        if (target && shown && colourGap(target, shown) > 0) replace(target);
+      }, every);
+    },
+    destroy() { if (timer) { cancel(timer); timer = 0; } },
+  };
+}
+
 export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, days): picked by hand, `days` past the day shown
   stage.insertAdjacentHTML('beforeend', `<canvas class="picture" aria-hidden="true"></canvas>
     <div class="card" role="slider" tabindex="0" aria-label="Hour of the day" aria-valuemin="0">
@@ -75,16 +171,21 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     painting = true;
     painter.postMessage({ frame });
   }
-  painter.onmessage = ({ data: { drawn: size, tint } }) => {
+  painter.onmessage = ({ data: { drawn: size, tint, skyTop } }) => {
     // Its place on the page moves with what's on it.
     Object.assign(picture.style, { width: `${size.cells * size.cell}px`, height: `${size.rows * size.cell}px` });
     // The words, the hours and the days change colour with it, not before.
-    if (tint.join() !== inked) { recolour(tint); wake(); }
+    // The band's colour is the top row as painted (painter.js), which
+    // can move even when the palette's own colours have not.
+    const colours = skyTop ? [...tint.slice(0, 5), skyTop] : tint;
+    if (colours.join() !== inked) { recolour(colours); wake(); }
     painting = false;
     if (wanted) { const next = wanted; wanted = null; paint(next); }
   };
   const calmer = matchMedia('(prefers-reduced-motion: reduce)');
-  let cell = 0, scale = 0;
+  // The top band iOS takes the status-bar colour from (createTopEdge).
+  const topEdge = createTopEdge(document.querySelector('.top-edge'));
+  let cell = 0, scale = 0, shape = { cells: CARD, rows: LAND, up: 0 };
   const start = performance.now();
   const s = { h: 0, v: 0, target: 0, mode: 'rest', told: 0 };
 
@@ -116,6 +217,7 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     // phone's size that is 4 where it was 4.27, and the dither reads
     // the same.
     scale = Math.max(1, Math.round(cell * Math.min(4, devicePixelRatio || 1)));
+    shape = { cells, rows, up };
     painter.postMessage({ size: { cells, rows, up, cell, scale, footExtra } });
     stage.style.setProperty('--card-foot', `${(up + LAND) * cell}px`);
     stage.style.setProperty('--cell', `${cell}px`);
@@ -173,6 +275,9 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     // (app.css .top-edge) and the status-bar strip iOS paints from it
     // take it, so they read as the sky running on, not as a seam.
     const names = ['--ink-0-px', '--ink-1-px', '--ink-2-px', '--ink-3-px', '--sky-px', '--sky-top-px'];
+    // The band itself gets the colour directly, and is replaced when
+    // it moves: through the variable alone iOS does not re-sample it.
+    topEdge.paint(tint[5]);
     tint.forEach((c, k) => {
       const name = names[k];
       stage.style.setProperty(name, css(c));
@@ -198,17 +303,13 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
     const sign = [h, t, rainT, flash, scale].join('|');
     // The four inks, and what the words stand on: unseen on the sky, an edge where the sun or a cloud passes.
     const P = paletteAt(day, h), sky = P.tone[0] < 0.5 ? 0 : 1;
-    // The top row's tone sits between two inks and is dithered from
-    // them; its average colour is the blend (inverted with the rest
-    // of the picture while lightning inverts it). The inks are the
-    // ones the top rows are actually painted with: the new inks roll
-    // out from the light (painter.js), so away from it — the top of
-    // a tall window included — the old set still stands until the
-    // wave completes, and the darkest ink is the mixed one either way.
-    const topInks = (P.wave >= 1 ? P.b : P.a).map((c, k) => (k === 0 ? P.mix[0] : c));
-    const topTone = clamp(P.tone[0], 0, 3), topLo = Math.floor(topTone), topHi = Math.min(3, topLo + 1);
-    const inkAt = k => topInks[invert ? 3 - k : k];
-    const skyTop = inkAt(topLo).map((v, i) => Math.round(lerp(v, inkAt(topHi)[i], topTone - topLo)));
+    // The top row's average colour, for the band at the very top:
+    // the new inks roll out from the light (painter.js) and reach the
+    // top row cell by cell, so it is the old and new sets blended by
+    // how much of that row the front has covered — not the old set
+    // whole until the wave completes, which left the band the old
+    // colour over a sky that had already changed.
+    const skyTop = skyTopColour(P, invert, topFrontShare(P, shape, day.solar(h)));
     if (sign !== drawn) paint({ h, t, rainT, flash, bolt: since < 400, invert, tint: [...(invert ? [3, 2, 1, 0, sky].map(k => P.mix[k]).with(4, P.mix[3 - sky]) : [0, 1, 2, 3, sky].map(k => P.mix[k])), skyTop] });
     drawn = sign;
     if (!inked) return;
@@ -374,6 +475,6 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
       else if (s.mode !== 'drag' && Math.round(s.target) !== next.hour) travel(next.hour, 'glide', false);
       wake();
     },
-    destroy() { gone = true; cancelAnimationFrame(frame); clearTimeout(timer); observer.disconnect(); document.removeEventListener('pointerlockchange', unlocked); painter.terminate(); },
+    destroy() { gone = true; topEdge.destroy(); cancelAnimationFrame(frame); clearTimeout(timer); observer.disconnect(); document.removeEventListener('pointerlockchange', unlocked); painter.terminate(); },
   };
 }

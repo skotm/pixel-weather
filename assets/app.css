@@ -47,9 +47,12 @@ body { overflow: hidden; }
    全幅・不透明・10px超の要素を見つけると、その色でステータス
    バー周りを塗ってぼかしをやめる（status-bar-style が
    black-translucent でないことも条件。index.html）。
-   帯は最小限の11px、色は絵の空の最上部の色（--sky-top-px、
-   card.js が時刻・天気に合わせて :root へ置く）なので、ステータス
-   バー周りも帯も空の続きに見えて境目が目立たない。
+   帯は最小限の11px、色は絵の空の最上部の色なので、ステータス
+   バー周りも帯も空の続きに見えて境目が目立たない。色は card.js が
+   要素へ直接置き、大きく変わったら要素ごと置き換える（CSS変数
+   経由の変更は iOS が読み直さず、ステータスバーだけ古い色のまま
+   残るため。--sky-top-px は初期値用）。小さな変化は transition で
+   なめらかに移し、その間も iOS に読ませる。
    pointer-events: none にするとヒットテストから外れるので付けない。
    backdrop-filter も条件を壊すので付けない。ブラウザタブでは
    ぼかし自体が無いので出さない。 */
@@ -60,6 +63,7 @@ body { overflow: hidden; }
     display: block; position: fixed; z-index: 6;
     top: 0; left: 0; right: 0; height: 11px;
     background-color: var(--sky-top-px, var(--sky-px, var(--ground)));
+    transition: background-color .2s linear;
   }
 }
 button, input, select { font: inherit; color: inherit; }
@@ -282,6 +286,7 @@ button.week-row:hover, button.week-row:focus-visible { background: var(--fill-2)
 }
 @media (prefers-reduced-motion: reduce) {
   .searchbar { transition: none; }
+  .top-edge { transition: none; }
 }
 
 /* ── バージョン更新バナー ──
