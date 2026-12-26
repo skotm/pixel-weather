@@ -123,6 +123,51 @@ export function conditionFromWord(word, windSpeed = null) {
   return is("cloudy", 1);
 }
 
+/**
+ * 風は天気条件と独立した要素として絵に渡す。
+ * windStrength: 風速 m/s → 0〜1 の強さ。2m/s 以下は 0、12m/s で 1、
+ * 間は ((v-2)/10)^0.75（5m/s で約0.41、6m/s で約0.50、10m/s で約0.85）。
+ * 通常の 3〜6m/s で「少し分かる」程度になる。
+ */
+export function windStrength(speed) {
+  if (!Number.isFinite(speed) || speed <= 2) return 0;
+  return Math.min(1, ((speed - 2) / 10) ** 0.75);
+}
+
+const COMPASS16 = [
+  ["北", "N", "north"], ["北北東", "NNE", "north-northeast"],
+  ["北東", "NE", "northeast"], ["東北東", "ENE", "east-northeast"],
+  ["東", "E", "east"], ["東南東", "ESE", "east-southeast"],
+  ["南東", "SE", "southeast"], ["南南東", "SSE", "south-southeast"],
+  ["南", "S", "south"], ["南南西", "SSW", "south-southwest"],
+  ["南西", "SW", "southwest"], ["西南西", "WSW", "west-southwest"],
+  ["西", "W", "west"], ["西北西", "WNW", "west-northwest"],
+  ["北西", "NW", "northwest"], ["北北西", "NNW", "north-northwest"],
+];
+
+/**
+ * 風向 → 風が吹いていく向きの東西成分（-1〜1、正=右向き）。
+ * 風向は「吹いてくる向き」なので西風は +1、東風は -1、北風・南風は 0。
+ * 入力は度（Open-Meteo）、日本語16方位（気象庁VPFD）、英語16方位の
+ * 略号・名前。読めなければ 0（向きを捏造しない）。
+ */
+export function windXOf(direction) {
+  if (Number.isFinite(direction)) {
+    return -Math.sin(direction * Math.PI / 180);
+  }
+  const text = String(direction ?? "").trim().replace(/の風$/, "");
+  const index = COMPASS16.findIndex(names =>
+    names.some(name => name === text || name === text.toLowerCase()));
+  if (index < 0) return 0;
+  return -Math.sin(index * Math.PI / 8);
+}
+
+/** 絵に渡す風: { wind: 0〜1, windX: -1〜1 }。風速が無ければ両方 0。 */
+export function pictureWind(speed, direction) {
+  const wind = windStrength(speed);
+  return { wind, windX: wind > 0 ? windXOf(direction) : 0 };
+}
+
 // 気象庁天気コード → 英語の天気文（短形・長形）。遷移（時々・後・一時雨か雪
 // など）を落とさない表で、英語表示の週間予報に使う。コードの集合は
 // JMA_WEATHER_LABELS と一致させる（テストで網羅を確認）。

@@ -11,8 +11,8 @@
 //   アメダス観測所表      amedas/const/amedastable.json（代表座標・現在地の逆引き）
 
 import {
-  conditionFromCode, conditionFromWord, jmaWeatherLabel, jmaWeatherLabelEn, weatherWordEn,
-  wmoCondition,
+  conditionFromCode, conditionFromWord, jmaWeatherLabel, jmaWeatherLabelEn, pictureWind,
+  weatherWordEn, wmoCondition,
 } from './conditions.js';
 import { fetchHourlyTemps, omHourlyForDate } from './openmeteo.js';
 
@@ -349,11 +349,14 @@ export function autoOpenMeteoForecast(forecast, date, hour) {
 }
 
 /**
- * 絵に渡す1時間分: { temp, condition, intensity, label }。
+ * 絵に渡す1時間分: { temp, condition, intensity, label, wind, windX }。
  * 天気・label は気象庁の天気語（英語表示では英語の言葉）。
  * tempC を渡すと気温だけ差し替える（Open-Meteo の時間別気温）。
  * 日別表示（kind: 'daily'）は天気語の全文に「（日別）」を添え、
  * 時間別予報のように見せない。日別も無い範囲外は「予報の範囲外」。
+ * 風（wind / windX）はスロットの風速・風向から。日別は時間別の風が
+ * 無いので 0（捏造しない）。範囲外補完（kind: 'om'）は、元の
+ * エントリに風が入っていればそれを使い、無ければ 0。
  */
 export function pictureHour(hourlyEntry, { toTemp = c => c, lang = 'ja', tempC = undefined } = {}) {
   const temp = tempC === undefined ? hourlyEntry.temp : tempC;
@@ -361,7 +364,10 @@ export function pictureHour(hourlyEntry, { toTemp = c => c, lang = 'ja', tempC =
   if (hourlyEntry.kind === 'om') {
     // 地域時系列予報の範囲外を Open-Meteo の3時間スロットで補完した時刻
     const { text, condition, intensity } = wmoCondition(hourlyEntry.wmoCode, lang);
-    return { temp: shown, condition, intensity, label: text ?? '—' };
+    return {
+      temp: shown, condition, intensity, label: text ?? '—',
+      ...pictureWind(hourlyEntry.windSpeed, hourlyEntry.windDirection),
+    };
   }
   if (hourlyEntry.kind === 'daily') {
     const fromCode = hourlyEntry.weatherCode ? conditionFromCode(hourlyEntry.weatherCode) : null;
@@ -369,13 +375,16 @@ export function pictureHour(hourlyEntry, { toTemp = c => c, lang = 'ja', tempC =
     const label = lang === 'en'
       ? `${jmaWeatherLabelEn(hourlyEntry.weatherCode) ?? weatherWordEn(hourlyEntry.weather)} (daily)`
       : `${hourlyEntry.weather ?? '—'}（日別）`;
-    return { temp: shown, condition, intensity, label };
+    return { temp: shown, condition, intensity, label, wind: 0, windX: 0 };
   }
   const { condition, intensity } = conditionFromWord(hourlyEntry.weather, hourlyEntry.windSpeed);
   const label = hourlyEntry.inRange
     ? (lang === 'en' ? weatherWordEn(hourlyEntry.weather) : (hourlyEntry.weather ?? '—'))
     : (lang === 'en' ? 'Outside forecast range' : '予報の範囲外');
-  return { temp: shown, condition, intensity, label };
+  return {
+    temp: shown, condition, intensity, label,
+    ...pictureWind(hourlyEntry.windSpeed, hourlyEntry.windDirection),
+  };
 }
 
 // ── 区域の検索と特定 ──

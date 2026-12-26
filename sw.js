@@ -9,7 +9,7 @@
 // worker precaches the whole shell under the new name, takes over, and
 // the page reloads once (see index.html), so old JS never runs against
 // new HTML for more than that moment.
-const VERSION = 'v9';
+const VERSION = 'v10';
 const CACHE = `pixel-weather-${VERSION}`;
 
 // Everything the shell needs, relative to this file so a subpath

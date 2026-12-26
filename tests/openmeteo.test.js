@@ -68,7 +68,7 @@ test('気温の選択: 揃えばOpen-Meteo、欠ければ気象庁へ丸ごと�
 test('絵の1時間: 気温だけ差し替え、天気と範囲外表示は気象庁のまま', () => {
   const entry = { hour: 22, temp: 10, weather: 'くもり', windSpeed: 2, inRange: true };
   assert.deepEqual(pictureHour(entry, { tempC: 7.4 }), {
-    temp: 7.4, condition: 'cloudy', intensity: 1, label: 'くもり',
+    temp: 7.4, condition: 'cloudy', intensity: 1, label: 'くもり', wind: 0, windX: 0,
   });
   assert.equal(pictureHour(entry, { tempC: 7.4, lang: 'en' }).label, 'Cloudy');
   const outside = { ...entry, hour: 3, inRange: false };

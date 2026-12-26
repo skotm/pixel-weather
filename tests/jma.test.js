@@ -135,7 +135,7 @@ test('スロット展開: 3時間区間の値を一定とし、範囲外は端�
   assert.equal(tomorrow[7].weather, '雨');
   assert.equal(hourlyForDate(ts, '2026-12-27'), null, 'VPFD の無い日は絵にしない');
   const hour = pictureHour(tomorrow[7]);
-  assert.deepEqual(hour, { temp: 8, condition: 'rain', intensity: 0.65, label: '雨' });
+  assert.deepEqual(hour, { temp: 8, condition: 'rain', intensity: 0.65, label: '雨', wind: 0, windX: 0 });
   assert.equal(pictureHour(today[0]).label, '予報の範囲外');
 });
 

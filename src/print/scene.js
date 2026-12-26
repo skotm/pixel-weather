@@ -349,10 +349,14 @@ const FOGGY = inks(
 
 /** How much of each kind of weather there is at a moment, 0 to 1. */
 
-const LEVELS = ["storm", "rain", "bolt", "snow", "fog", "wind"]
+// windX is the signed eastward part of the wind (-1 to 1, positive blows
+// to the right); it rides along with the levels so it eases between hours
+// the same way. Hours may carry their own wind (0 to 1) and windX,
+// independent of the condition: the stronger of the two winds wins.
+const LEVELS = ["storm", "rain", "bolt", "snow", "fog", "wind", "windX"]
 
 function levelsOf(hour) {
-  const v= { storm: 0, rain: 0, bolt: 0, snow: 0, fog: 0, wind: 0 }
+  const v= { storm: 0, rain: 0, bolt: 0, snow: 0, fog: 0, wind: 0, windX: 0 }
   const c = hour.condition ?? "clear"
   const i = clamp(hour.intensity ?? (c === "rain" || c === "snow" ? 0.75 : 1), 0, 1)
   if (c === "partly-cloudy") v.storm = 0.18 * i
@@ -372,6 +376,11 @@ function levelsOf(hour) {
     v.storm = 0.12 * i
     v.wind = i
   }
+  if (Number.isFinite(hour.wind)) v.wind = Math.max(v.wind, clamp(hour.wind, 0, 1))
+  // A windy hour with no direction given keeps the old rightward drift.
+  v.windX = Number.isFinite(hour.windX)
+    ? clamp(hour.windX, -1, 1)
+    : c === "wind" ? 1 : 0
   return v
 }
 
@@ -802,7 +811,13 @@ function cottage(i, j) {
   return null
 }
 
-/** The bank in front and its reeds, over the water in solid ink. */
+/**
+ * The bank in front, over the water in solid ink, and its reeds. The bank
+ * itself never moves, so it stays a mask; the reeds are kept as stems —
+ * root, height, lean — and drawn afresh each frame, so the wind can bend
+ * them (see render). At no wind they land cell for cell where the mask
+ * always put them.
+ */
 function buildBank() {
   const b = new Uint8Array(CW * SH)
   const top = (u) =>
@@ -811,37 +826,33 @@ function buildBank() {
     smooth(100, 150, u) * 4 +
     (noise(u / 5, 3) - 0.5) * 2.4 +
     (noise(u / 1.2, 5) - 0.5) * 0.9
-  const set = (u, y) => {
-    const x = u + X0
-    if (x >= 0 && x < CW && y >= 0 && y < SH) b[y * CW + x] = 1
-  }
   for (let x = 0; x < CW; x++)
     for (let y = Math.max(0, Math.round(top(across(x)) * K) + UP); y < SH; y++) b[y * CW + x] = 1
   const r = random(8)
-  const reed = (u, uh, lean, thick = 0)=> {
-    const y0 = Math.round(top(u) * K) + UP
-    const h = Math.round(uh * K)
-    for (let j = -1; j < h; j++) {
-      const xx = Math.round((u + lean * (Math.max(0, j) / h) ** 2) * K)
-      set(xx, y0 - j)
-      if (j < h * thick) set(xx + 1, y0 - j)
-    }
-    return [Math.round((u + lean) * K), y0 - h]
+  const reeds = []
+  const reed = (u, uh, lean, thick = 0, head = false)=> {
+    reeds.push({
+      u,
+      y0: Math.round(top(u) * K) + UP,
+      h: Math.round(uh * K),
+      lean,
+      thick,
+      head,
+      // Its own phase in the sway, hashed from where it stands so the
+      // random draws that placed the reeds keep their old order.
+      ph: hash(Math.round(u * K), Math.round(uh * K)) * 6.28,
+    })
   }
   for (let n = 0; n < 64; n++) reed(r() * 46, 2.5 + r() * 7.5, (r() - 0.5) * 6, 0.45)
   for (let n = 0; n < 26; n++) reed(44 + r() * 54, 0.8 + r() * 2, (r() - 0.5) * 2)
   for (let n = 0; n < 42; n++) reed(97 + r() * 41, 1.5 + r() * 5.5, (r() - 0.5) * 5, 0.4)
   for (let n = 0; n < 150; n++) reed(-4 - r() * 166, 1.5 + r() * 6.5, (r() - 0.5) * 5, 0.45)
   for (let n = 0; n < 150; n++) reed(139 + r() * 170, 1.5 + r() * 5.5, (r() - 0.5) * 5, 0.4)
-  // Bulrushes: x, height, lean.
+  // Bulrushes: x, height, lean. The head rides on the tip.
   const rushes = [9, 18, 2, 14, 23, 3, 20, 16, -2, 27, 12, 2, 5, 14, -1.5, 128, 13, -2, 133, 10, 2]
-  for (let i = 0; i < rushes.length; i += 3) {
-    const [tx, ty] = reed(at(rushes, i), at(rushes, i + 1), at(rushes, i + 2), 0.6)
-    for (let j = 0; j < 10; j++)
-      for (let k = -1; k < 2; k++) if (k === 0 || (j > 0 && j < 9)) set(tx + k, ty + j)
-    for (let j = 1; j < 4; j++) set(tx, ty - j)
-  }
-  return b
+  for (let i = 0; i < rushes.length; i += 3)
+    reed(at(rushes, i), at(rushes, i + 1), at(rushes, i + 2), 0.6, true)
+  return { bank: b, reeds }
 }
 
 /* -------------------------------------------------------------------------------------------------
@@ -982,9 +993,12 @@ export function createScene() {
   // The land is the same on every card, so a page full of them builds it once.
   if (!shared) {
     const land = buildLand()
-    shared = { land, bank: buildBank(), ...buildStatic(land) }
+    shared = { land, ...buildBank(), ...buildStatic(land) }
   }
-  const { land, bank, uxOf, uyOf, bandPre, mistBase } = shared
+  const { land, bank, reeds, uxOf, uyOf, bandPre, mistBase } = shared
+  // Where the reeds stand this frame, and the cells to clear after it.
+  const reedMask = new Uint8Array(CW * SH)
+  const reedCells = []
   const { mat, base, turn } = land
   const tone = new Float32Array(CW * SH)
   const still = new Float32Array(CW * SH)
@@ -1026,6 +1040,32 @@ export function createScene() {
     sway: r() * 6.28,
     size: r(),
   }))
+  // Gusts: short streaks that only show once the wind is well up (see
+  // render). Their own seed, so nothing else in the picture moves.
+  const gr = random(913)
+  const gusts = Array.from({ length: Math.round(30 * wide) }, () => ({
+    x: gr(),
+    y: (16 + gr() * 58) * K,
+    len: 0.6 + gr() * 0.8,
+    v: 0.75 + gr() * 0.6,
+    ph: gr(),
+  }))
+  // Motes: what the wind carries — leaves, dust, seeds — drifting the
+  // whole picture over, sky to shore. Their own seed likewise. The phase
+  // is kept and advanced by the time between frames, so the drift speeds
+  // up and slows down with the wind instead of jumping when it changes.
+  const mr = random(417)
+  const motes = Array.from({ length: Math.min(240, Math.round(84 * wide)) }, () => ({
+    x: mr(),
+    y: 0.03 + mr() * 0.95,
+    v: 0.55 + mr() * 0.9,
+    ph: mr() * 6.28,
+    bob: 0.8 + mr() * 1.6,
+    amp: (1.5 + mr() * 3.5) * K,
+    size: mr(),
+    near: mr() > 0.55,
+  }))
+  let motePhase = 0, moteT = null
 
   /**
    * Fills `idx` with an ink (0 darkest to 3 lightest) for every cell of the landscape.
@@ -1034,7 +1074,7 @@ export function createScene() {
     const { h, t, rainT, flash, bolt } = state
     const H = day.solar(h)
     const [top, horizon, curve, gain, lift, haze, glow, halo, cloud, mistTone, glitter] = P.tone
-    const { storm: sto, rain, snow, wind, fog } = day.levels(h)
+    const { storm: sto, rain, snow, wind, windX, fog } = day.levels(h)
     // Discs move a whole cell at a time, so they stay round.
     const snap = (b) => ({ x: Math.round(b.x * K) / K, y: Math.round(b.y * K) / K, up: b.up })
     const sun = snap(sunAt(H))
@@ -1207,10 +1247,10 @@ export function createScene() {
           }
         }
 
-        // Fair weather clouds, sliding with the hour.
+        // Fair weather clouds, sliding with the hour, faster downwind.
         if (fair > 0.01)
           for (const c of WIDE_CLOUDS) {
-            const ox = c.x + (h - 13) * c.drift
+            const ox = c.x + (h - 13) * (c.drift + wind * windX * 7)
             const x0 = Math.max(0, X0 + Math.floor((ox - 25 * c.s) * K))
             const x1 = Math.min(CW - 1, X0 + Math.ceil((ox + 25 * c.s) * K))
             const y0 = Math.max(0, Math.floor((c.y - 18 * c.s) * K) + UP)
@@ -1325,13 +1365,14 @@ export function createScene() {
           }
         }
 
-      // Chimney smoke, while the lamps are on. Wind lays it flat.
+      // Chimney smoke, while the lamps are on. Wind lays it flat, downwind:
+      // with no wind it keeps its old gentle rightward lean.
       const smoke = clamp(lamp * (1 - rain * 0.6) + mist * 0.5, 0, 1)
       if (smoke > 0.05)
         for (let n = 0; n < SMOKE; n++) {
           const a = (n / SMOKE + t / 2.4) % 1
           const px = X0 +
-            (HOUSE_X + 16.2 + Math.sin(a * 5 + n) * (0.6 + a * 1.5) + a * (7 + wind * 14)) * K
+            (HOUSE_X + 16.2 + Math.sin(a * 5 + n) * (0.6 + a * 1.5) + a * (7 + wind * windX * 14)) * K
           const py = (HOUSE_Y - 0.6 - a * 17 * (1 - wind * 0.55)) * K + UP
           const rad = (0.5 + a * 2.5) * K
           const x0 = Math.max(0, Math.floor(px - rad))
@@ -1363,6 +1404,34 @@ export function createScene() {
             const n = 0.55 + 0.6 * mistField((ux + mistDrift) / 12, uy / 2.5)
             const lie = mistBase[i] * n * mist
             tone[i] = lerp(tone[i], mistTone, clamp(lie, 0, 0.9))
+          }
+        }
+      }
+
+      // Gusts: short streaks running sideways once the wind is well up
+      // (about 8 m/s and more), kept faint so they read as air, not rain.
+      // The motes below carry the wind the rest of the time.
+      const gust = smooth(0.55, 0.8, wind) * Math.abs(windX)
+      if (gust > 0.02) {
+        const dir = Math.sign(windX)
+        const span = CW + 32 * K
+        const pn = Math.round(gusts.length * (0.35 + 0.65 * gust))
+        for (let pi = 0; pi < pn; pi++) {
+          const p = gusts[pi]
+          const len = Math.round((3 + wind * 7) * p.len * K)
+          const speed = (16 + wind * 44) * p.v * K
+          const head = ((p.x * span + dir * t * speed) % span + span) % span - 16 * K
+          const y = Math.round(p.y) + UP + Math.round(Math.sin(t * 2.1 + p.ph * 6.28) * K)
+          if (y < 0 || y >= WATER) continue
+          // Each gust breathes in and out along its run.
+          const breathe = 0.55 + 0.45 * Math.sin(t * 1.7 + p.ph * 12.56)
+          for (let j = 0; j < len; j++) {
+            const x = Math.round(head - dir * j)
+            if (x < 0 || x >= CW) continue
+            const i = y * CW + x
+            if ((mat[i]) > M.TREE) continue
+            const fade = 1 - j / len
+            tone[i] = tone[i] + (2.6 - tone[i]) * 0.22 * gust * breathe * fade
           }
         }
       }
@@ -1473,14 +1542,58 @@ export function createScene() {
         if (j < 2 || k % 3) tone[i] = Math.min(tone[i], 0.5 + j * 0.3)
       }
 
+    // The reeds in front, bent by the wind. Each stem keeps its root and
+    // its old lean; the wind adds a lean of its own, downwind, growing
+    // with the square of the height so the tip travels furthest, and a
+    // sway on top whose phase runs along the bank, so a gust is seen
+    // travelling through the grass. Both vanish at no wind, and the
+    // stems land where they always did. A north or south wind bends
+    // nothing sideways. Taller stems bend more; the bulrush heads ride
+    // on their tips.
+    for (const i of reedCells) reedMask[i] = 0
+    reedCells.length = 0
+    const reedSet = (cx, y) => {
+      const x = cx + X0
+      if (x < 0 || x >= CW || y < 0 || y >= SH) return
+      const i = y * CW + x
+      if (!reedMask[i]) {
+        reedMask[i] = 1
+        reedCells.push(i)
+      }
+    }
+    const bend = wind * windX
+    for (const reed of reeds) {
+      const uh = reed.h / K
+      // The gust breathing along the bank, and the stem's own sway.
+      const gust = 0.78 + 0.22 * Math.sin(t * 0.9 - reed.u * 0.07)
+      const sway =
+        Math.sin(t * (1.7 + wind * 2.4) - reed.u * 0.32 + reed.ph) *
+        bend *
+        (0.35 + uh * 0.14)
+      const extra = bend * gust * (1.6 + uh * 0.5) + sway
+      const lean = reed.lean + extra
+      for (let j = -1; j < reed.h; j++) {
+        const xx = Math.round((reed.u + lean * (Math.max(0, j) / reed.h) ** 2) * K)
+        reedSet(xx, reed.y0 - j)
+        if (j < reed.h * reed.thick) reedSet(xx + 1, reed.y0 - j)
+      }
+      if (reed.head) {
+        const tx = Math.round((reed.u + lean) * K)
+        const ty = reed.y0 - reed.h
+        for (let j = 0; j < 10; j++)
+          for (let k = -1; k < 2; k++) if (k === 0 || (j > 0 && j < 9)) reedSet(tx + k, ty + j)
+        for (let j = 1; j < 4; j++) reedSet(tx, ty - j)
+      }
+    }
+
     // To ink. The ramp is tightened round each ink, so flats stay flat.
     for (let y = 0; y < SH; y++) {
       const screenRow = (y & 7) * 8
       for (let x = 0; x < CW; x++) {
         const i = y * CW + x
-        if (bank[i]) {
+        if (bank[i] || reedMask[i]) {
           // Snow settles on the bank and on the tips of the reeds.
-          const open = settled > 0 && y > 0 && !(bank[i - CW])
+          const open = settled > 0 && y > 0 && !(bank[i - CW] || reedMask[i - CW])
           idx[i] = open && settled * 0.9 > BAYER[screenRow + (x & 7)] ? (night > 0.5 ? 2 : 3) : 0
           continue
         }
@@ -1497,19 +1610,23 @@ export function createScene() {
       for (let pi = 0, pn = Math.round(drops.length * rain); pi < pn; pi++) {
         const p = drops[pi]
         const y = Math.floor((p.y + rainT * p.v) % SH)
+        // The slant: calm rain leans as it always did, wind pushes it over.
+        const slant = 0.34 - wind * windX * 0.55
         for (let j = 0; j < (p.near ? 11 : 6); j++) {
           const yy = y - j
-          const xx = Math.round(p.x - 14 * K - yy * 0.34)
+          const xx = Math.round(p.x - 14 * K - yy * slant)
           if (yy < clear(xx) || yy >= SH - 1 || xx < 0 || xx >= CW) continue
           const i = yy * CW + xx
-          if (!(bank[i])) idx[i] = Math.min(3, (idx[i]) + (p.near ? 2 : 1))
+          if (!(bank[i] || reedMask[i])) idx[i] = Math.min(3, (idx[i]) + (p.near ? 2 : 1))
         }
       }
     if (snow > 0.02)
       for (let pi = 0, pn = Math.round(flakes.length * snow); pi < pn; pi++) {
         const p = flakes[pi]
         const y = Math.floor((p.y + t * p.v) % SH)
-        const x = Math.round((p.x + Math.sin(t * 1.3 + p.sway) * 5 + CW) % CW)
+        // Flakes drift downwind as they fall.
+        const drift = wind * windX * (10 + p.v * 1.6) * t
+        const x = Math.round(((p.x + Math.sin(t * 1.3 + p.sway) * 5 + drift) % CW + CW) % CW)
         if (y < clear(x)) continue
         // The near ones are small crosses, the far ones a single cell.
         const size = p.size > 0.86 ? 3 : p.size > 0.5 ? 2 : 1
@@ -1519,6 +1636,47 @@ export function createScene() {
             if (y + j < SH - 1 && x + k < CW) idx[(y + j) * CW + x + k] = size === 1 ? 2 : 3
           }
       }
+
+    // Motes on the wind: a few from about 3 m/s, more and faster as it
+    // rises, bobbing as they go. Rain and snow already show the wind, so
+    // the motes mostly stand down for them, and fog thins them out. A
+    // north or south wind carries nothing sideways, so none show.
+    const moteDt = moteT === null || t < moteT || t - moteT > 0.5 ? 0 : t - moteT
+    moteT = t
+    motePhase += moteDt * windX * (8 + wind * 48) * K
+    const moteAmt =
+      Math.pow(clamp((wind - 0.07) / 0.78, 0, 1), 0.8) *
+      Math.abs(windX) *
+      (1 - Math.max(rain, snow) * 0.85) *
+      (1 - fog * 0.5)
+    if (moteAmt > 0.01) {
+      const dir = Math.sign(windX)
+      const span = CW + 24
+      for (let pi = 0, pn = Math.round(motes.length * moteAmt); pi < pn; pi++) {
+        const p = motes[pi]
+        const x = Math.round(((p.x * span + motePhase * p.v) % span + span) % span - 12)
+        const y = Math.round(
+          p.y * SH +
+            Math.sin(t * p.bob + p.ph) * p.amp * (0.5 + wind) +
+            Math.sin(t * 0.31 + p.ph * 2) * K,
+        )
+        if (y < clear(x) || y >= SH - 1 || x < -2 || x >= CW) continue
+        // One cell far off, a pair nearer, and the nearest a little leaf
+        // of three that tips as it flutters.
+        const cells =
+          p.size < 0.45
+            ? [[0, 0]]
+            : p.size < 0.8
+              ? [[0, 0], [dir, 0]]
+              : [[0, 0], [dir, 0], [dir, Math.sin(t * 3 + p.ph * 3) > 0 ? 1 : -1]]
+        for (const [dx, dy] of cells) {
+          const xx = x + dx, yy = y + dy
+          if (xx < 0 || xx >= CW || yy < 0 || yy >= SH) continue
+          const i = yy * CW + xx
+          if (!(bank[i] || reedMask[i])) idx[i] = Math.min(3, (idx[i]) + (p.near ? 2 : 1))
+        }
+      }
+    }
 
     if (bolt)
       for (let q = 0; q < BOLT.length; q += 3)

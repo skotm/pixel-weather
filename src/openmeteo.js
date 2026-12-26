@@ -14,7 +14,7 @@
 // して、その旨を表示する。Open-Meteo ソースの取得失敗は勝手に気象庁へ
 // 切り替えず、失敗として表示する（前回取得分があればその旨明示）。
 
-import { wmoCondition } from './conditions.js';
+import { pictureWind, wmoCondition } from './conditions.js';
 
 const API = 'https://api.open-meteo.com/v1/forecast';
 
@@ -237,7 +237,7 @@ export function omHourlyForDate(forecast, date) {
   });
 }
 
-/** 絵に渡す1時間分（Open-Meteo）: { temp, condition, intensity, label }。 */
+/** 絵に渡す1時間分（Open-Meteo）: { temp, condition, intensity, label, wind, windX }。 */
 export function pictureHourOm(entry, { toTemp = c => c, lang = 'ja' } = {}) {
   const { text, condition, intensity } = wmoCondition(entry?.code, lang);
   return {
@@ -245,6 +245,7 @@ export function pictureHourOm(entry, { toTemp = c => c, lang = 'ja' } = {}) {
     condition,
     intensity,
     label: text ?? '—',
+    ...pictureWind(entry?.windSpeed, entry?.windDirection),
   };
 }
 

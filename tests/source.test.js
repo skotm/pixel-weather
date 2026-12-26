@@ -112,6 +112,7 @@ test('Open-Meteoモード: 時間別・日別の整形、7日辿れる、週間�
   assert.equal(hourly[12].code, 63);
   assert.deepEqual(pictureHourOm(hourly[12]), {
     temp: 6.2, condition: 'rain', intensity: 0.7, label: '雨',
+    wind: ((3.2 - 2) / 10) ** 0.75, windX: -Math.sin(Math.PI / 4),
   });
   assert.equal(pictureHourOm(hourly[12], { lang: 'en' }).label, 'Rain');
   assert.equal(omHourlyForDate(forecast, '2027-01-05'), null, '範囲外の日は辿れない');
