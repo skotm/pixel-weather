@@ -13,8 +13,13 @@ import assert from 'node:assert/strict';
 import { createTopEdge, skyTopColour, topFrontShare } from '../src/print/card.js';
 
 class FakeBand {
-  constructor() { this.style = {}; this.replacedBy = null; }
-  cloneNode() { const next = new FakeBand(); next.style = { ...this.style }; return next; }
+  constructor() { this.className = 'top-edge'; this.style = {}; this.replacedBy = null; }
+  cloneNode() {
+    const next = new FakeBand();
+    next.className = this.className;
+    next.style = { ...this.style };
+    return next;
+  }
   replaceWith(next) { this.replacedBy = next; }
 }
 
@@ -81,6 +86,21 @@ test('small moves are set directly and still land by replacement', () => {
   const settled = edge.element;
   edge.paint([103, 100, 100]);
   assert.equal(edge.element, settled);
+});
+
+test('replacement keeps the class, so the translucent band stays translucent', () => {
+  // The band's translucency is element opacity from the .top-edge
+  // class (app.css), while the colour set inline stays opaque for
+  // iOS to read. Replacing the element must carry the class over,
+  // or the fresh element would lose the opacity (and the band's
+  // size and position with it).
+  const { edge, tick } = harness();
+  edge.paint([197, 84, 90]);
+  tick(200);
+  edge.paint([21, 118, 168]);
+  assert.equal(edge.element.className, 'top-edge');
+  assert.equal(edge.element.style.backgroundColor, 'rgb(21 118 168)');
+  assert.doesNotMatch(edge.element.style.backgroundColor, /rgba|\//);
 });
 
 test('the top colour blends old and new inks by the front share', () => {

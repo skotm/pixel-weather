@@ -94,6 +94,14 @@ test('the top edge band keeps the iOS scroll-edge blur off', () => {
   assert.doesNotMatch(band, /backdrop-filter/);
   assert.doesNotMatch(band, /pointer-events/);
   assert.doesNotMatch(band, /rgba\(|transparent/);
+  // The band itself is translucent (element opacity, not colour
+  // alpha) so the picture's dither shows through and the texture
+  // seam softens, while the background colour iOS reads stays
+  // opaque. WebKit only drops the element from the hit test when
+  // opacity is under 0.1, so 0.8 keeps a wide margin.
+  const opacity = Number(band.match(/opacity: ([\d.]+)/)[1]);
+  assert.equal(opacity, 0.8);
+  assert.ok(opacity > 0.1, `band opacity ${opacity} must stay well above 0.1`);
   // Small colour moves run as a transition, which iOS reads frame by
   // frame; big ones replace the element (card.js createTopEdge),
   // because a colour arriving through the variable is not re-sampled

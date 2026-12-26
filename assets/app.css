@@ -48,7 +48,11 @@ body { overflow: hidden; }
    バー周りを塗ってぼかしをやめる（status-bar-style が
    black-translucent でないことも条件。index.html）。
    帯は最小限の11px、色は絵の空の最上部の色なので、ステータス
-   バー周りも帯も空の続きに見えて境目が目立たない。色は card.js が
+   バー周りも帯も空の続きに見えて境目が目立たない。帯自体は
+   opacity .8 で半透明にし、下の絵のディザがうっすら透ける形に
+   して質感の境目を和らげる。背景色は不透明のままなので iOS が
+   読む色は変わらない（要素が候補から外れるのは opacity が
+   0.1未満のときだけ）。色は card.js が
    要素へ直接置き、大きく変わったら要素ごと置き換える（CSS変数
    経由の変更は iOS が読み直さず、ステータスバーだけ古い色のまま
    残るため。--sky-top-px は初期値用）。小さな変化は transition で
@@ -63,6 +67,7 @@ body { overflow: hidden; }
     display: block; position: fixed; z-index: 6;
     top: 0; left: 0; right: 0; height: 11px;
     background-color: var(--sky-top-px, var(--sky-px, var(--ground)));
+    opacity: .8;
     transition: background-color .2s linear;
   }
 }
