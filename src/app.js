@@ -52,6 +52,7 @@ import {
   searchSettingsOf, searchTargetUrl, snapSearchCenter,
 } from './searchbar.js';
 import { APP_VERSION, shouldShowUpdate, watchForServiceWorkerUpdate } from './update.js';
+import { appHeightOf } from './viewport.js';
 
 const $ = (selector, from = document) => from.querySelector(selector);
 const sourceEl = $('#source');
@@ -62,6 +63,36 @@ const menuBtn = $('#menu-btn');
 const iconSize = () => document.documentElement.style.setProperty('--px-icon', `${pixelIconSize(devicePixelRatio)}px`);
 iconSize();
 addEventListener('resize', iconSize);
+
+// The app's height, measured (src/viewport.js) rather than 100dvh:
+// in an installed PWA dvh can stay short of the screen — after
+// launch, the keyboard, or coming back from the background — and
+// the picture then ends above the bottom with a band under it.
+// Re-measure on every event that can change it, and once more a
+// beat later, since some of them report the old height first.
+let appHeight = 0;
+function syncAppHeight() {
+  const height = appHeightOf({
+    standalone: matchMedia('(display-mode: standalone)').matches
+      || matchMedia('(display-mode: fullscreen)').matches
+      || navigator.standalone === true,
+    innerWidth, innerHeight,
+    visualHeight: visualViewport?.height ?? 0,
+    screenWidth: screen.width, screenHeight: screen.height,
+  });
+  if (!height || height === appHeight) return;
+  appHeight = height;
+  document.documentElement.style.setProperty('--app-height', `${height}px`);
+}
+syncAppHeight();
+requestAnimationFrame(syncAppHeight);
+setTimeout(syncAppHeight, 300);
+addEventListener('resize', syncAppHeight);
+addEventListener('orientationchange', () => { syncAppHeight(); setTimeout(syncAppHeight, 300); });
+visualViewport?.addEventListener('resize', syncAppHeight);
+addEventListener('pageshow', syncAppHeight);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncAppHeight(); });
+document.addEventListener('focusout', () => setTimeout(syncAppHeight, 350));
 
 // ── Saved state (localStorage): places, the one shown, units, language, last forecast ──
 const STORE_KEY = 'pixel-weather:v1';
@@ -419,7 +450,7 @@ const searchViewport = () => {
   const style = getComputedStyle(document.documentElement);
   const px = name => parseFloat(style.getPropertyValue(name)) || 0;
   return {
-    width: innerWidth, height: innerHeight,
+    width: innerWidth, height: appHeight || innerHeight,
     safeTop: px('--safe-top'), safeBottom: px('--safe-bottom'),
   };
 };

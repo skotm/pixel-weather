@@ -27,13 +27,21 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--ground); overflow: hidden; }
+/* The page behind the picture is the picture's own darkest ink
+   (--ink-0-px, set on :root by card.js as the light changes), so if
+   the height ever falls short of the screen the remainder reads as
+   the picture's ground running on, not as a band of another colour. */
+html, body { background: var(--ink-0-px, var(--ground)); }
+body { overflow: hidden; }
 button, input, select { font: inherit; color: inherit; }
 svg { display: block; flex-shrink: 0; }
 [hidden] { display: none !important; }
 .grow { flex: 1; }
 
-.weather { height: 100dvh; display: flex; flex-direction: column; }
+/* --app-height is measured in src/app.js (src/viewport.js): 100dvh
+   can stay short of the screen in an installed PWA, leaving a band
+   under the picture. dvh is only the before-JS fallback. */
+.weather { height: 100dvh; height: var(--app-height, 100dvh); display: flex; flex-direction: column; }
 
 /* ── The picture (src/print) fills the window; under it, in its darkest ink, the days ── */
 .stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--ink-0-px, var(--ground)); color: var(--ink-3-px, var(--ink)); }

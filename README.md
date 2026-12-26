@@ -262,6 +262,7 @@ GitHub Pages では main ブランチの直下をそのまま公開できます�
 | `src/openmeteo.js` | Open-Meteo の時間別気温・予報一式（自動切替とOpen-Meteoモード、海外地点） |
 | `src/geocoding.js` | 海外の都市検索（Open-Meteo Geocoding API） |
 | `src/searchbar.js` | 検索バーの設定・エンジン・URL判定・位置計算 |
+| `src/viewport.js` | アプリの高さの測定（画面下に隙間を作らないため） |
 | `src/i18n.js` | 画面の言葉（日本語／英語） |
 | `src/conditions.js` | 気象庁の天気語・天気コードと WMO 天気コード → 絵とアイコンの対応、英語の天気文 |
 | `src/units.js` / `src/settings.js` / `src/sun.js` | 単位と現地時間 / 地点と天気ソースの保存 / 日の出・日の入り計算 |

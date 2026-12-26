@@ -168,7 +168,14 @@ export function mountCard(stage, { onHour = () => {} } = {}) { // onHour(hour, d
 
   function recolour(tint) {
     inked = tint.join();
-    tint.forEach((c, k) => stage.style.setProperty(k < 4 ? `--ink-${k}-px` : '--sky-px', css(c)));
+    tint.forEach((c, k) => {
+      const name = k < 4 ? `--ink-${k}-px` : '--sky-px';
+      stage.style.setProperty(name, css(c));
+      // On :root too, so the page behind the picture (app.css) is the
+      // picture's darkest ink: if the height ever falls short of the
+      // screen, what shows under it is the ground running on.
+      document.documentElement.style.setProperty(name, css(c));
+    });
   }
 
   function draw(now) {

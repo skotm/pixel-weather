@@ -320,6 +320,7 @@ as-is.
 | `src/openmeteo.js` | Open-Meteo hourly temperatures and full forecasts (automatic switch, Open-Meteo mode, places abroad) |
 | `src/geocoding.js` | City search abroad (Open-Meteo Geocoding API) |
 | `src/searchbar.js` | Search bar settings, engines, URL detection, position math |
+| `src/viewport.js` | Measuring the app height (so no band is left under the picture) |
 | `src/i18n.js` | UI wording (Japanese / English) |
 | `src/conditions.js` | JMA weather wording/codes and WMO weather codes → picture and icons, English weather wording |
 | `src/units.js` / `src/settings.js` / `src/sun.js` | Units and local time / saved places and weather source / sunrise & sunset calculation |
