@@ -246,7 +246,7 @@ button.week-row:hover, button.week-row:focus-visible { background: var(--fill-2)
   .searchbar { transition: none; }
 }
 
-/* ── バージョン更新バナー（MQW式） ──
+/* ── バージョン更新バナー ──
    検索バーと同じ「面だけ」（枠・影なし）。気温バー帯の上、下部中央。
    --strip-base は app.js が .stage から写す。シート（z 10）より下。 */
 .update-banner {
